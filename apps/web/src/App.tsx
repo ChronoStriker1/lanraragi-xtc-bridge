@@ -472,13 +472,8 @@ export default function App() {
     if (themeMode !== "system") return;
 
     const onChange = () => applyTheme();
-    if (typeof media.addEventListener === "function") {
-      media.addEventListener("change", onChange);
-      return () => media.removeEventListener("change", onChange);
-    }
-
-    media.addListener(onChange);
-    return () => media.removeListener(onChange);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
   }, [themeMode]);
 
   useEffect(() => {
