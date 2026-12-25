@@ -167,15 +167,36 @@ async function renderArchiveListFeed(params: {
   includeHomeLink?: boolean;
 }): Promise<string> {
   const start = (params.page - 1) * params.pageSize;
-  const result = await params.lanraragi.getClient().searchArchives({
-    filter: params.q ?? "",
-    start,
-    sortby: params.sortby,
-    order: params.order,
-  });
+  const archives: ArchiveRecord[] = [];
+  let offset = start;
+  let recordsFiltered = 0;
+  let reachedEnd = false;
 
-  const archives = result.data.slice(0, params.pageSize);
-  const hasNext = start + archives.length < result.recordsFiltered;
+  for (let requests = 0; archives.length < params.pageSize && requests < params.pageSize; requests += 1) {
+    const result = await params.lanraragi.getClient().searchArchives({
+      filter: params.q ?? "",
+      start: offset,
+      sortby: params.sortby,
+      order: params.order,
+    });
+    recordsFiltered = Number.isFinite(result.recordsFiltered) ? result.recordsFiltered : 0;
+
+    if (!result.data.length) {
+      reachedEnd = true;
+      break;
+    }
+
+    const chunk = result.data.slice(0, params.pageSize - archives.length);
+    archives.push(...chunk);
+    offset += chunk.length;
+
+    if (offset >= recordsFiltered) {
+      reachedEnd = true;
+      break;
+    }
+  }
+
+  const hasNext = !reachedEnd && start + archives.length < recordsFiltered;
   const listingTitle = params.title?.trim() || (params.q ? `Results: ${params.q}` : "Archives");
 
   const entries: string[] = [];
@@ -233,7 +254,7 @@ async function renderArchiveListFeed(params: {
       sortby: params.sortby,
       order: params.order,
     })}`,
-    subtitle: `Total ${result.recordsFiltered} archives. Page ${params.page}. Sorted by ${params.sortby} ${params.order}.`,
+    subtitle: `Total ${recordsFiltered} archives. Page ${params.page}. Sorted by ${params.sortby} ${params.order}.`,
     entries,
   });
 }
