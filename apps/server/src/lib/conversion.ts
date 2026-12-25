@@ -24,16 +24,7 @@ const FRAME_POLL_INTERVAL_MS = 500;
 const FRAME_MIN_AGE_MS = 350;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-const globalPageFetchLimits = new Map<number, ReturnType<typeof pLimit>>();
-
-function getGlobalPageFetchLimit(concurrency: number): ReturnType<typeof pLimit> {
-  let limit = globalPageFetchLimits.get(concurrency);
-  if (!limit) {
-    limit = pLimit(concurrency);
-    globalPageFetchLimits.set(concurrency, limit);
-  }
-  return limit;
-}
+let globalPageFetchLimit: ReturnType<typeof pLimit> | undefined;
 
 export type ConversionProgressEvent =
   | { type: "stage"; stage: string; message: string }
@@ -344,7 +335,7 @@ async function createCbzFromPages(params: {
   await mkdir(pageDir, { recursive: true });
 
   const limit = pLimit(params.concurrency);
-  const globalLimit = getGlobalPageFetchLimit(params.globalConcurrency);
+  const globalLimit = (globalPageFetchLimit ??= pLimit(params.globalConcurrency));
 
   const downloadedFilesRaw = await Promise.all(
     params.pages.map((pageUrl, index) =>
@@ -572,7 +563,7 @@ async function runCbz2xtc(params: {
   void emitFrame();
 
   try {
-    const { stdout, stderr } = await execFileAsync(params.config.PYTHON_BIN, args, {
+    const running = execFileAsync(params.config.PYTHON_BIN, args, {
       env: {
         ...process.env,
         ...(params.config.PNG2XTC_PATH
@@ -584,6 +575,8 @@ async function runCbz2xtc(params: {
       cwd: params.jobDir,
       maxBuffer: Number.POSITIVE_INFINITY,
     });
+    running.child.stdin?.end();
+    const { stdout, stderr } = await running;
     return { stdout, stderr };
   } catch (error) {
     const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
