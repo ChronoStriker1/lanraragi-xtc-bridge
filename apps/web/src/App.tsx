@@ -348,6 +348,7 @@ export default function App() {
   const [filter, setFilter] = useState("");
   const [normalizedFilter, setNormalizedFilter] = useState("");
   const [start, setStart] = useState(0);
+  const [pageSize, setPageSize] = useState(100);
   const [sortby, setSortby] = useState(initialSortRef.current.sortby);
   const [order, setOrder] = useState<"asc" | "desc">(initialSortRef.current.order);
   const [loading, setLoading] = useState(false);
@@ -806,6 +807,9 @@ export default function App() {
         if (cancelled) return;
         setArchives(data.data);
         setTotal(data.recordsFiltered);
+        if (data.data.length > 0 && start + data.data.length < data.recordsFiltered) {
+          setPageSize(data.data.length);
+        }
       } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "Failed to load archives");
@@ -824,7 +828,7 @@ export default function App() {
 
   const canPrev = start > 0;
   const canNext = start + archives.length < total;
-  const pageStep = archives.length || 100;
+  const nextStep = archives.length || pageSize;
 
   const scrollToTop = () => {
     if (typeof window === "undefined") return;
@@ -832,12 +836,12 @@ export default function App() {
   };
 
   const goPrevPage = () => {
-    setStart((current) => Math.max(0, current - pageStep));
+    setStart((current) => Math.max(0, current - pageSize));
     scrollToTop();
   };
 
   const goNextPage = () => {
-    setStart((current) => current + pageStep);
+    setStart((current) => current + nextStep);
     scrollToTop();
   };
 
