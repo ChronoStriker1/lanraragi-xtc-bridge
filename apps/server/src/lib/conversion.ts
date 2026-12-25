@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import type { Dirent } from "node:fs";
@@ -524,8 +524,65 @@ async function runCbz2xtc(params: {
   ];
   logInfo(`cbz2xtc spawn cwd=${params.jobDir} cmd=${params.config.PYTHON_BIN} ${args.join(" ")}`);
 
-  return new Promise((resolve, reject) => {
-    const proc = spawn(params.config.PYTHON_BIN, args, {
+  let polling = false;
+  let stopped = false;
+  const emittedSourceFrameKeys = new Set<string>();
+  const previewDir = path.join(params.jobDir, ".frame_preview");
+  let lastPreviewPath: string | null = null;
+
+  const emitFrame = async () => {
+    if (polling || stopped) return;
+    polling = true;
+    try {
+      await mkdir(previewDir, { recursive: true });
+      const frames = await listConvertedFrames(params.jobDir);
+      if (!frames.length) return;
+
+      const now = Date.now();
+      let sourceFrame: FrameCandidate | null = null;
+      for (const candidate of frames) {
+        const frameKey = `${candidate.path}:${candidate.mtimeMs}:${candidate.size}`;
+        if (emittedSourceFrameKeys.has(frameKey)) continue;
+        if (now - candidate.mtimeMs < FRAME_MIN_AGE_MS) continue;
+        if (!(await isCompletePngFile(candidate.path, candidate.size))) continue;
+        sourceFrame = candidate;
+        emittedSourceFrameKeys.add(frameKey);
+        break;
+      }
+      if (!sourceFrame) return;
+
+      const previewName = `${Date.now()}-${path.basename(sourceFrame.path)}`;
+      const previewPath = path.join(previewDir, previewName);
+      await copyFile(sourceFrame.path, previewPath);
+      if (!(await isCompletePngFile(previewPath))) {
+        await rm(previewPath, { force: true });
+        return;
+      }
+
+      if (lastPreviewPath && lastPreviewPath !== previewPath) {
+        await rm(lastPreviewPath, { force: true }).catch(() => undefined);
+      }
+      lastPreviewPath = previewPath;
+
+      params.onProgress?.({
+        type: "cbz2xtc_frame",
+        framePath: previewPath,
+        frameLabel: path.basename(sourceFrame.path),
+      });
+    } catch {
+      return;
+    } finally {
+      polling = false;
+    }
+  };
+
+  const timer = setInterval(() => {
+    void emitFrame();
+  }, FRAME_POLL_INTERVAL_MS);
+  void emitFrame();
+
+  try {
+    const { stdout, stderr } = await execFileAsync(params.config.PYTHON_BIN, args, {
       env: {
         ...process.env,
         ...(params.config.PNG2XTC_PATH
@@ -535,93 +592,18 @@ async function runCbz2xtc(params: {
           : {}),
       },
       cwd: params.jobDir,
-      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: Number.POSITIVE_INFINITY,
     });
-
-    let stdout = "";
-    let stderr = "";
-    let polling = false;
-    let stopped = false;
-    const emittedSourceFrameKeys = new Set<string>();
-    const previewDir = path.join(params.jobDir, ".frame_preview");
-    let lastPreviewPath: string | null = null;
-
-    const emitFrame = async () => {
-      if (polling || stopped) return;
-      polling = true;
-      try {
-        await mkdir(previewDir, { recursive: true });
-        const frames = await listConvertedFrames(params.jobDir);
-        if (!frames.length) return;
-
-        const now = Date.now();
-        let sourceFrame: FrameCandidate | null = null;
-        for (const candidate of frames) {
-          const frameKey = `${candidate.path}:${candidate.mtimeMs}:${candidate.size}`;
-          if (emittedSourceFrameKeys.has(frameKey)) continue;
-          if (now - candidate.mtimeMs < FRAME_MIN_AGE_MS) continue;
-          if (!(await isCompletePngFile(candidate.path, candidate.size))) continue;
-          sourceFrame = candidate;
-          emittedSourceFrameKeys.add(frameKey);
-          break;
-        }
-        if (!sourceFrame) return;
-
-        const previewName = `${Date.now()}-${path.basename(sourceFrame.path)}`;
-        const previewPath = path.join(previewDir, previewName);
-        await copyFile(sourceFrame.path, previewPath);
-        if (!(await isCompletePngFile(previewPath))) {
-          await rm(previewPath, { force: true });
-          return;
-        }
-
-        if (lastPreviewPath && lastPreviewPath !== previewPath) {
-          await rm(lastPreviewPath, { force: true }).catch(() => undefined);
-        }
-        lastPreviewPath = previewPath;
-
-        params.onProgress?.({
-          type: "cbz2xtc_frame",
-          framePath: previewPath,
-          frameLabel: path.basename(sourceFrame.path),
-        });
-      } catch {
-        return;
-      } finally {
-        polling = false;
-      }
-    };
-
-    const timer = setInterval(() => {
-      void emitFrame();
-    }, FRAME_POLL_INTERVAL_MS);
-
-    proc.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-
-    proc.on("error", reject);
-
-    proc.on("close", (code) => {
-      stopped = true;
-      clearInterval(timer);
-      if (code === 0) {
-        resolve({ stdout, stderr });
-        return;
-      }
-      reject(
-        new Error(
-          `cbz2xtc failed with exit code ${code}.\nSTDOUT:\n${stdout.slice(0, 1000)}\nSTDERR:\n${stderr.slice(0, 1000)}`,
-        ),
-      );
-    });
-
-    void emitFrame();
-  });
+    return { stdout, stderr };
+  } catch (error) {
+    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    throw new Error(
+      `cbz2xtc failed with exit code ${err.code ?? "unknown"}.\nSTDOUT:\n${String(err.stdout || "").slice(0, 1000)}\nSTDERR:\n${String(err.stderr || err.message || "").slice(0, 1000)}`,
+    );
+  } finally {
+    stopped = true;
+    clearInterval(timer);
+  }
 }
 
 export type ConversionArtifact = {
