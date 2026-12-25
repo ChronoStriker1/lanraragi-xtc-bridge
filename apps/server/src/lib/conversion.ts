@@ -154,15 +154,6 @@ async function writeResponseToFile(response: Response, filePath: string): Promis
   );
 }
 
-function looksLikeCoverOrNonArchive(contentType: string): boolean {
-  const lowered = contentType.toLowerCase();
-  if (!lowered) return false;
-  if (lowered.startsWith("image/")) return true;
-  if (lowered.includes("text/html")) return true;
-  if (lowered.includes("application/json")) return true;
-  return false;
-}
-
 async function isZipArchive(filePath: string): Promise<boolean> {
   const handle = await open(filePath, "r");
   try {
@@ -734,45 +725,31 @@ export async function convertArchiveToXtc(params: {
       }
     }
 
+    const buildFromPages = async (emptyMessage: string) => {
+      cachedPages = cachedPages ?? (await getPages());
+      if (!cachedPages.length) {
+        throw new Error(emptyMessage);
+      }
+      await buildCbz(preparePagesForBuild(cachedPages));
+    };
+
     if (!existsSync(archiveInputPath) && isCbzLikeExtension(metadata.extension)) {
       const archiveResponse = await params.lrr.downloadArchive(params.archiveId);
       const contentType = archiveResponse.headers.get("content-type") || "";
       logInfo(`archive download id=${params.archiveId} content-type=${contentType || "unknown"}`);
-
-      if (looksLikeCoverOrNonArchive(contentType)) {
-        cachedPages = cachedPages ?? (await getPages());
-        logInfo(
-          `archive download looked non-archive, falling back to pages id=${params.archiveId} pages=${cachedPages.length}`,
-        );
-        if (!cachedPages.length) {
-          throw new Error("Archive download did not return an archive and no pages were found.");
-        }
-        await buildCbz(preparePagesForBuild(cachedPages));
-      } else {
-        params.onProgress?.({
-          type: "stage",
-          stage: "archive-download",
-          message: "Downloading source archive from LANraragi",
-        });
-        await writeResponseToFile(archiveResponse, archiveInputPath);
-        const looksLikeZip = await isZipArchive(archiveInputPath);
-        if (!looksLikeZip) {
-          logError(`archive download was not zip-like id=${params.archiveId}; falling back to page extraction`);
-          await rm(archiveInputPath, { force: true });
-          cachedPages = cachedPages ?? (await getPages());
-          if (!cachedPages.length) {
-            throw new Error("Archive payload was not a zip archive and no pages were found.");
-          }
-          await buildCbz(preparePagesForBuild(cachedPages));
-        }
+      params.onProgress?.({
+        type: "stage",
+        stage: "archive-download",
+        message: "Downloading source archive from LANraragi",
+      });
+      await writeResponseToFile(archiveResponse, archiveInputPath);
+      if (!(await isZipArchive(archiveInputPath))) {
+        logError(`archive download was not zip-like id=${params.archiveId}; falling back to page extraction`);
+        await rm(archiveInputPath, { force: true });
+        await buildFromPages("Archive payload was not a zip archive and no pages were found.");
       }
     } else if (!existsSync(archiveInputPath)) {
-      const pages = cachedPages ?? (await getPages());
-      logInfo(`non-cbz fallback id=${params.archiveId} pages=${pages.length}`);
-      if (!pages.length) {
-        throw new Error("Archive has no readable pages. Cannot build conversion input.");
-      }
-      await buildCbz(preparePagesForBuild(pages));
+      await buildFromPages("Archive has no readable pages. Cannot build conversion input.");
     }
 
     params.onProgress?.({
