@@ -91,20 +91,44 @@ function buildPageRangeList(count: number): string {
   return Array.from({ length: count }, (_, idx) => String(idx + 1)).join(",");
 }
 
-function shiftDontSplitForPrependedCover(raw: string): string {
+function shiftPageListForPrependedCover(raw: string): string {
   const tokens = raw
     .split(",")
     .map((token) => token.trim())
     .filter((token) => token.length > 0)
-    .map((token) => (/^\d+$/.test(token) ? String(Number(token) + 1) : token));
+    .map((token) => (/^\d+$/.test(token) && Number(token) > 0 ? String(Number(token) + 1) : token));
 
-  tokens.unshift("1");
   const seen = new Set<string>();
-  return tokens.filter((token) => {
-    if (seen.has(token)) return false;
-    seen.add(token);
-    return true;
-  }).join(",");
+  return tokens
+    .filter((token) => {
+      if (seen.has(token)) return false;
+      seen.add(token);
+      return true;
+    })
+    .join(",");
+}
+
+function shiftDontSplitForPrependedCover(raw: string): string {
+  const shifted = shiftPageListForPrependedCover(raw);
+  return shifted ? `1,${shifted}` : "1";
+}
+
+function shiftPageNumberForPrependedCover(value: number | null): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) {
+    return value + 1;
+  }
+  return value;
+}
+
+export function shiftSettingsForPrependedCover(settings: ConversionSettings): void {
+  settings.dontSplit = shiftDontSplitForPrependedCover(settings.dontSplit || "");
+  settings.skip = shiftPageListForPrependedCover(settings.skip || "");
+  settings.only = shiftPageListForPrependedCover(settings.only || "");
+  settings.splitSpreads = shiftPageListForPrependedCover(settings.splitSpreads || "");
+  settings.selectOverviews = shiftPageListForPrependedCover(settings.selectOverviews || "");
+  settings.sampleSet = shiftPageListForPrependedCover(settings.sampleSet || "");
+  settings.start = shiftPageNumberForPrependedCover(settings.start);
+  settings.stop = shiftPageNumberForPrependedCover(settings.stop);
 }
 
 async function ensureFileExists(filePath: string): Promise<void> {
@@ -762,7 +786,7 @@ export async function convertArchiveToXtc(params: {
       }
 
       if (!landscapeCoverPrepApplied) {
-        resolvedSettings.dontSplit = shiftDontSplitForPrependedCover(resolvedSettings.dontSplit || "");
+        shiftSettingsForPrependedCover(resolvedSettings);
         landscapeCoverPrepApplied = true;
         params.onProgress?.({
           type: "stage",
