@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { convertArchiveToXtc } from "../lib/conversion";
-import { getConversionJob, getConversionJobFrame, startConversionJob, takeJobArtifact } from "../lib/conversion-jobs";
+import { claimJobArtifact, getConversionJob, getConversionJobFrame, startConversionJob, takeJobArtifact } from "../lib/conversion-jobs";
 import { streamFileAsResponse } from "../lib/http";
 import { defaultConversionSettings } from "../lib/settings";
 import type { AppConfig } from "../lib/config";
@@ -410,14 +410,19 @@ export function createApiRouter(
       archiveId: id,
       settings,
     });
-    return streamFileAsResponse({
-      filePath: artifact.filePath,
-      downloadName: artifact.downloadName,
-      contentType: "application/octet-stream",
-      onDone: () => {
-        void artifact.dispose();
-      },
-    });
+    try {
+      return await streamFileAsResponse({
+        filePath: artifact.filePath,
+        downloadName: artifact.downloadName,
+        contentType: "application/octet-stream",
+        onDone: () => {
+          void artifact.dispose();
+        },
+      });
+    } catch (error) {
+      await artifact.dispose();
+      throw error;
+    }
   });
 
   app.post("/convert/:id/start", async (c) => {
@@ -483,23 +488,28 @@ export function createApiRouter(
     });
   });
 
-  app.get("/convert/jobs/:jobId/download", (c) => {
+  app.get("/convert/jobs/:jobId/download", async (c) => {
     const jobId = c.req.param("jobId");
     if (!jobId) return c.json({ error: "Missing job id" }, 400);
 
-    const artifact = takeJobArtifact(jobId);
-    if (!artifact) {
+    const claimed = claimJobArtifact(jobId);
+    if (!claimed) {
       return c.json({ error: "Job is not ready for download" }, 409);
     }
 
-    return streamFileAsResponse({
-      filePath: artifact.filePath,
-      downloadName: artifact.downloadName,
-      contentType: "application/octet-stream",
-      onDone: () => {
-        void artifact.dispose();
-      },
-    });
+    try {
+      return await streamFileAsResponse({
+        filePath: claimed.artifact.filePath,
+        downloadName: claimed.artifact.downloadName,
+        contentType: "application/octet-stream",
+        onDone: () => {
+          void claimed.artifact.dispose();
+        },
+      });
+    } catch (error) {
+      claimed.restore();
+      throw error;
+    }
   });
 
   app.post("/convert/jobs/:jobId/upload", async (c) => {
@@ -512,17 +522,17 @@ export function createApiRouter(
       return c.json({ error: parsedBody.error.flatten() }, 400);
     }
 
-    const artifact = takeJobArtifact(jobId);
-    if (!artifact) {
-      return c.json({ error: "Job is not ready for upload" }, 409);
-    }
-
     let baseUrl: string;
     const defaults = device.getSettings();
     try {
       baseUrl = normalizeDeviceBaseUrl(parsedBody.data.baseUrl || defaults.baseUrl);
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : "Invalid device URL" }, 400);
+    }
+
+    const artifact = takeJobArtifact(jobId);
+    if (!artifact) {
+      return c.json({ error: "Job is not ready for upload" }, 409);
     }
     const devicePath = normalizeDevicePath(parsedBody.data.path || defaults.path);
     const deviceClient = new XteinkClient(baseUrl);

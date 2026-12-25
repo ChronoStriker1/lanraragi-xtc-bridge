@@ -710,14 +710,19 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       archiveId: id,
       settings: defaultConversionSettings,
     });
-    return streamFileAsResponse({
-      filePath: artifact.filePath,
-      downloadName: artifact.downloadName,
-      contentType: "application/octet-stream",
-      onDone: () => {
-        void artifact.dispose();
-      },
-    });
+    try {
+      return await streamFileAsResponse({
+        filePath: artifact.filePath,
+        downloadName: artifact.downloadName,
+        contentType: "application/octet-stream",
+        onDone: () => {
+          void artifact.dispose();
+        },
+      });
+    } catch (error) {
+      await artifact.dispose();
+      throw error;
+    }
   };
 
   app.get("/download/:id", handleDownload);

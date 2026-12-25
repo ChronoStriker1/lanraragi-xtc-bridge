@@ -247,7 +247,12 @@ export async function getConversionJobFrame(jobId: string): Promise<{ filePath: 
   }
 }
 
-export function takeJobArtifact(jobId: string): ConversionArtifact | null {
+export type ClaimedJobArtifact = {
+  artifact: ConversionArtifact;
+  restore: () => void;
+};
+
+export function claimJobArtifact(jobId: string): ClaimedJobArtifact | null {
   const record = jobs.get(jobId);
   if (!record || record.snapshot.status !== "completed" || !record.artifact) {
     return null;
@@ -261,5 +266,20 @@ export function takeJobArtifact(jobId: string): ConversionArtifact | null {
   const artifact = record.artifact;
   record.artifact = null;
   jobs.delete(jobId);
-  return artifact;
+
+  let restored = false;
+  return {
+    artifact,
+    restore: () => {
+      if (restored) return;
+      restored = true;
+      record.artifact = artifact;
+      jobs.set(jobId, record);
+      scheduleCleanup(jobId);
+    },
+  };
+}
+
+export function takeJobArtifact(jobId: string): ConversionArtifact | null {
+  return claimJobArtifact(jobId)?.artifact ?? null;
 }
