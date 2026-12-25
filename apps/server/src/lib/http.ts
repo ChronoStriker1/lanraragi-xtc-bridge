@@ -1,5 +1,11 @@
+import type { Context } from "hono";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
+
+export function disableRequestIdleTimeout(c: Context): void {
+  const server = c.env as { timeout?: (req: Request, seconds: number) => void } | undefined;
+  server?.timeout?.(c.req.raw, 0);
+}
 
 function encodeRfc5987ValueChars(input: string): string {
   return encodeURIComponent(input).replace(

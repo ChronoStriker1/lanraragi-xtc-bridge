@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { convertArchiveToXtc } from "../lib/conversion";
 import { claimJobArtifact, getConversionJob, getConversionJobFrame, startConversionJob, takeJobArtifact } from "../lib/conversion-jobs";
-import { streamFileAsResponse } from "../lib/http";
+import { disableRequestIdleTimeout, streamFileAsResponse } from "../lib/http";
 import { defaultConversionSettings } from "../lib/settings";
 import type { AppConfig } from "../lib/config";
 import type { DeviceConnectionManager } from "../lib/device-connection";
@@ -392,6 +392,7 @@ export function createApiRouter(
   });
 
   app.post("/convert/:id", async (c) => {
+    disableRequestIdleTimeout(c);
     const id = c.req.param("id");
     if (!id) return c.json({ error: "Missing archive id" }, 400);
 
@@ -489,6 +490,7 @@ export function createApiRouter(
   });
 
   app.get("/convert/jobs/:jobId/download", async (c) => {
+    disableRequestIdleTimeout(c);
     const jobId = c.req.param("jobId");
     if (!jobId) return c.json({ error: "Missing job id" }, 400);
 
@@ -513,6 +515,7 @@ export function createApiRouter(
   });
 
   app.post("/convert/jobs/:jobId/upload", async (c) => {
+    disableRequestIdleTimeout(c);
     const jobId = c.req.param("jobId");
     if (!jobId) return c.json({ error: "Missing job id" }, 400);
 

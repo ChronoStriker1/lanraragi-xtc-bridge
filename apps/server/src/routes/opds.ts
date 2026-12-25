@@ -3,7 +3,7 @@ import { z } from "zod";
 import { convertArchiveToXtc } from "../lib/conversion";
 import type { AppConfig } from "../lib/config";
 import { defaultConversionSettings } from "../lib/settings";
-import { streamFileAsResponse } from "../lib/http";
+import { disableRequestIdleTimeout, streamFileAsResponse } from "../lib/http";
 import type { LanraragiConnectionManager } from "../lib/lanraragi-connection";
 import { opdsDateFromUnix, xmlEscape } from "../lib/xml";
 import type { ArchiveRecord } from "../types";
@@ -701,6 +701,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
   });
 
   const handleDownload = async (c: any) => {
+    disableRequestIdleTimeout(c);
     const id = resolveDownloadArchiveId(c.req.path, c.req.param("id"));
     if (!id) return c.text("Missing archive id", 400);
 
