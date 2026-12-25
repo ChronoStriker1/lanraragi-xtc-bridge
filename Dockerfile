@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM oven/bun:1.2.0 AS web-builder
+FROM oven/bun:1.2.23 AS web-builder
 WORKDIR /app
 
 COPY package.json bun.lock tsconfig.base.json ./
@@ -11,7 +11,7 @@ RUN bun install --frozen-lockfile
 COPY apps ./apps
 RUN bun run --cwd apps/web build
 
-FROM oven/bun:1.2.0 AS runtime
+FROM oven/bun:1.2.23 AS runtime
 WORKDIR /app/apps/server
 
 RUN apt-get update \
@@ -21,7 +21,7 @@ RUN apt-get update \
     python3-pip \
     python-is-python3 \
   && rm -rf /var/lib/apt/lists/*
-RUN pip3 install --no-cache-dir "Pillow==11.3.0"
+RUN pip3 install --no-cache-dir --break-system-packages "Pillow==11.3.0"
 
 COPY apps/server/package.json ./package.json
 RUN bun install --production

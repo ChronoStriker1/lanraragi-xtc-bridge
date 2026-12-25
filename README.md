@@ -17,7 +17,7 @@ The UI supports search, sorting, thumbnails, batch conversion, conversion previe
 - For local development: Bun, Node.js 20 or later for the `tsx` development server, Python 3.9 or later, and Pillow.
 - For device upload: an XTEink reader with a compatible HTTP file-upload interface enabled and reachable from the bridge.
 
-The repository pins Bun 1.2.0 for packaging. Conversion scripts are included under `tools/`.
+The repository pins Bun 1.2.23 for packaging. Conversion scripts are included under `tools/`.
 
 ## Docker setup
 
