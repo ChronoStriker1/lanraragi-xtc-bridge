@@ -355,6 +355,7 @@ export default function App() {
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const singleActionInFlightRef = useRef(false);
   const [lastConversion, setLastConversion] = useState<{
     id: string;
     title: string;
@@ -1019,7 +1020,9 @@ export default function App() {
   };
 
   const runSelectedAction = async (mode: "download" | "upload") => {
-    if (!settings || !defaultSettings) return;
+    if (!settings || !defaultSettings || isBatchRunning || convertingId !== null || singleActionInFlightRef.current) {
+      return;
+    }
     const batch = Object.values(selectedArchives);
     if (batch.length === 0) return;
     setError(null);
@@ -1297,7 +1300,10 @@ export default function App() {
   };
 
   const runSingleAction = async (archive: ArchiveRecord, mode: "download" | "upload") => {
-    if (!settings || !defaultSettings || isBatchRunning) return;
+    if (!settings || !defaultSettings || isBatchRunning || convertingId !== null || singleActionInFlightRef.current) {
+      return;
+    }
+    singleActionInFlightRef.current = true;
     setConvertingId(archive.arcid);
     setError(null);
     setLastConversion(null);
@@ -1360,6 +1366,7 @@ export default function App() {
           : current,
       );
     } finally {
+      singleActionInFlightRef.current = false;
       setConvertingId(null);
     }
   };
@@ -2319,7 +2326,7 @@ export default function App() {
                       </div>
                       <div className="card-actions">
                         <button
-                          disabled={isBatchRunning || (convertingId !== null && convertingId !== archive.arcid)}
+                          disabled={isBatchRunning || convertingId !== null}
                           onClick={() => {
                             void onConvert(archive);
                           }}
@@ -2328,7 +2335,7 @@ export default function App() {
                         </button>
                         <button
                           className="secondary-btn"
-                          disabled={isBatchRunning || (convertingId !== null && convertingId !== archive.arcid)}
+                          disabled={isBatchRunning || convertingId !== null}
                           onClick={() => {
                             void onUpload(archive);
                           }}
