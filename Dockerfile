@@ -27,27 +27,14 @@ COPY apps/server/package.json ./package.json
 RUN bun install --production
 
 COPY apps/server/src ./src
-COPY apps/server/tsconfig.json ./tsconfig.json
-COPY apps/server/.env.example ./.env.example
 COPY tools /app/tools
 COPY --from=web-builder /app/apps/web/dist /app/apps/web/dist
 
 RUN mkdir -p /app/apps/server/logs /app/apps/server/.runtime /app/apps/server/.tmp
 
-ENV PORT=3000 \
-  SERVER_PUBLIC_URL=http://localhost:3000 \
-  LANRARAGI_BASE_URL=http://localhost:3001 \
-  LANRARAGI_API_KEY= \
-  XTEINK_BASE_URL=http://xteink.local \
-  DEVICE_SETTINGS_FILE=.runtime/device-settings.json \
+ENV LANRARAGI_BASE_URL=http://localhost:3001 \
   CBZ2XTC_PATH=/app/tools/cbz2xtc/cbz2xtc.py \
-  PNG2XTC_PATH=/app/tools/epub2xtc/png2xtc.py \
-  PYTHON_BIN=python3 \
-  TEMP_ROOT=.tmp \
-  PAGE_FETCH_CONCURRENCY=6 \
-  GLOBAL_PAGE_FETCH_CONCURRENCY=8 \
-  USE_LRR_PAGE_EXTRACTION=true \
-  LOG_FILE=logs/bridge.log
+  PNG2XTC_PATH=/app/tools/epub2xtc/png2xtc.py
 
 EXPOSE 3000
 CMD ["bun", "run", "src/index.ts"]
