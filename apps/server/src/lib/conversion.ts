@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import type { Dirent } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -625,10 +624,7 @@ export async function convertArchiveToXtc(params: {
     await access(params.config.PNG2XTC_PATH);
   }
 
-  const workspace = existsSync(params.config.tempRootAbsolute)
-    ? params.config.tempRootAbsolute
-    : tmpdir();
-
+  const workspace = params.config.tempRootAbsolute;
   await mkdir(workspace, { recursive: true });
   const jobDir = await mkdtemp(path.join(workspace, "lrr-xtc-"));
 
