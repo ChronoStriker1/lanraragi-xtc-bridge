@@ -32,7 +32,6 @@ const conversionSettingsSchema = z.object({
   orientation: z.enum(["landscape", "portrait"]).optional(),
   splitMode: z.enum(["overlap", "split", "nosplit"]).optional(),
   noDither: z.boolean().optional(),
-  overlap: z.boolean().optional(),
   splitSpreads: z.string().optional(),
   splitAll: z.boolean().optional(),
   skip: z.string().optional(),

@@ -648,12 +648,6 @@ export async function convertArchiveToXtc(params: {
       resolvedSettings.sidewaysOverviews = true;
     }
 
-    if (resolvedSettings.splitMode === "overlap") {
-      resolvedSettings.overlap = true;
-    } else if (resolvedSettings.splitMode === "split") {
-      resolvedSettings.overlap = false;
-    }
-
     const baseName = sanitizeSegment(metadata.title || metadata.filename || metadata.arcid);
     const downloadName = buildDownloadName({
       title: metadata.title,
@@ -711,7 +705,6 @@ export async function convertArchiveToXtc(params: {
       if (pageCount > 0) {
         resolvedSettings.dontSplit = buildPageRangeList(pageCount);
       }
-      resolvedSettings.overlap = false;
       resolvedSettings.splitAll = false;
     }
 

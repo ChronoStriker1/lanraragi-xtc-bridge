@@ -26,7 +26,6 @@ export type ConversionSettings = {
   orientation: "landscape" | "portrait";
   splitMode: "overlap" | "split" | "nosplit";
   noDither: boolean;
-  overlap: boolean;
   splitSpreads: string;
   splitAll: boolean;
   skip: string;

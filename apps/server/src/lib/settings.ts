@@ -4,7 +4,6 @@ export const defaultConversionSettings: ConversionSettings = {
   orientation: "landscape",
   splitMode: "overlap",
   noDither: false,
-  overlap: true,
   splitSpreads: "",
   splitAll: false,
   skip: "",
@@ -33,9 +32,7 @@ function hasValue(value: string | null | undefined): value is string {
 export function settingsToCbz2xtcArgs(settings: ConversionSettings): string[] {
   const args: string[] = [];
 
-  const effectiveOverlap = settings.splitMode === "overlap" || settings.overlap;
-
-  if (effectiveOverlap) args.push("--overlap");
+  if (settings.splitMode === "overlap") args.push("--overlap");
   if (settings.noDither) args.push("--no-dither");
   if (settings.splitAll) args.push("--split-all");
   if (settings.includeOverviews) args.push("--include-overviews");

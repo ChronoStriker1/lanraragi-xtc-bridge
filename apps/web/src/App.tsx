@@ -1622,14 +1622,6 @@ export default function App() {
             <label className="checkbox-row">
               <input
                 type="checkbox"
-                checked={settings.overlap}
-                onChange={(e) => setSettings({ ...settings, overlap: e.target.checked })}
-              />
-              Force overlap flag
-            </label>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
                 checked={settings.splitAll}
                 onChange={(e) => setSettings({ ...settings, splitAll: e.target.checked })}
               />
