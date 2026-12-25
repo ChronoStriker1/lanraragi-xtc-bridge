@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   archivePageUrl,
   conversionFrameUrl,
@@ -131,13 +131,6 @@ function formatJobPageFrameLine(job: ConversionJob): string | null {
   return `Pages ${job.completedPages}/${totalPages}`;
 }
 
-function cleanFileNamePart(input: string): string {
-  return input
-    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function setNumberOrNull<T extends keyof ConversionSettings>(
   current: ConversionSettings,
   key: T,
@@ -172,7 +165,6 @@ function extractLastCommaTerm(raw: string): string {
 
 function applyTagAutocomplete(raw: string, suggestion: string): string {
   const parts = raw.split(",");
-  if (parts.length === 0) return suggestion;
   parts[parts.length - 1] = ` ${suggestion}`;
   const rebuilt = parts.join(",");
   return rebuilt.startsWith(" ") ? rebuilt.slice(1) : rebuilt;
@@ -189,30 +181,10 @@ function formatUnixTag(tag: string): string {
   if (!/^\d{10,13}$/.test(value)) return tag;
 
   const num = Number(value);
-  if (!Number.isFinite(num)) return tag;
   const ms = value.length === 13 ? num : num * 1000;
   if (ms < Date.UTC(1990, 0, 1) || ms > Date.UTC(2200, 0, 1)) return tag;
   const formatted = new Date(ms).toLocaleString();
   return `${namespace}:${formatted}`;
-}
-
-function buildDownloadName(archive: ArchiveRecord): string {
-  const title = cleanFileNamePart(archive.title || archive.filename || archive.arcid) || "archive";
-  const tags = parseTags(archive.tags || "");
-  const group = cleanFileNamePart(namespaceValues(tags, "group")[0] || "");
-  const artist = cleanFileNamePart(namespaceValues(tags, "artist")[0] || "");
-
-  let prefix = "";
-  if (group && artist) {
-    prefix = `[${group} (${artist})] `;
-  } else if (group) {
-    prefix = `[${group}] `;
-  } else if (artist) {
-    prefix = `(${artist}) `;
-  }
-
-  const stem = [...`${prefix}${title}`].slice(0, 216).join("").trimEnd();
-  return `${stem}.xtc`;
 }
 
 function namespaceValues(tags: string[], namespace: string): string[] {
@@ -232,7 +204,6 @@ function buildArchiveFilter(baseFilter: string, facet: FacetSelection | null): s
 
 function loadStoredSort(): { sortby: string; order: "asc" | "desc" } {
   const fallback = { sortby: "title", order: "asc" as const };
-  if (typeof window === "undefined") return fallback;
 
   const raw = window.localStorage.getItem(SORT_STORAGE_KEY);
   if (!raw) return fallback;
@@ -251,18 +222,15 @@ function loadStoredSort(): { sortby: string; order: "asc" | "desc" } {
 }
 
 function loadStoredPublicBaseUrl(): string {
-  if (typeof window === "undefined") return "";
   return window.localStorage.getItem(PUBLIC_BASE_URL_STORAGE_KEY) || "";
 }
 
-function loadServicePanelCollapsed(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.localStorage.getItem(SERVICE_PANEL_STORAGE_KEY) === "true";
-}
-
-function loadDevicePanelCollapsed(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.localStorage.getItem(DEVICE_PANEL_STORAGE_KEY) === "true";
+function useStoredFlag(key: string) {
+  const [value, setValue] = useState(() => localStorage.getItem(key) === "true");
+  useEffect(() => {
+    localStorage.setItem(key, value ? "true" : "false");
+  }, [key, value]);
+  return [value, setValue] as const;
 }
 
 function wait(ms: number): Promise<void> {
@@ -270,7 +238,6 @@ function wait(ms: number): Promise<void> {
 }
 
 function loadStoredThemeMode(): ThemeMode {
-  if (typeof window === "undefined") return "system";
   const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
   return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
 }
@@ -292,29 +259,11 @@ function isRetryablePollError(error: unknown): boolean {
   );
 }
 
-function normalizeDeviceBaseUrlInput(input: string): string {
+function normalizeBaseUrlInput(input: string, label: string): string {
   const trimmed = input.trim();
   if (!trimmed) {
-    throw new Error("Device address is required.");
+    throw new Error(`${label} address is required.`);
   }
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-  const parsed = new URL(withScheme);
-  return `${parsed.protocol}//${parsed.host}`;
-}
-
-function normalizeLanraragiBaseUrlInput(input: string): string {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    throw new Error("LANraragi address is required.");
-  }
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-  const parsed = new URL(withScheme);
-  return `${parsed.protocol}//${parsed.host}`;
-}
-
-function normalizePublicBaseUrlInput(input: string): string {
-  const trimmed = input.trim();
-  if (!trimmed) return "";
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
   const parsed = new URL(withScheme);
   return `${parsed.protocol}//${parsed.host}`;
@@ -327,12 +276,16 @@ function buildOpdsBaseUrl(params: {
 }): string {
   if (params.publicBaseUrl.trim()) {
     try {
-      return `${normalizePublicBaseUrlInput(params.publicBaseUrl)}/opds`;
+      return `${normalizeBaseUrlInput(params.publicBaseUrl, "Public base URL")}/opds`;
     } catch {
     }
   }
   if (params.explicitUrl) return params.explicitUrl;
   return `${params.pageOrigin.replace(/\/+$/g, "")}/opds`;
+}
+
+function handlePreviewImageError(event: SyntheticEvent<HTMLImageElement>): void {
+  event.currentTarget.src = "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
 }
 
 function normalizeDevicePath(input: string): string {
@@ -367,7 +320,7 @@ export default function App() {
   const [archives, setArchives] = useState<ArchiveRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [filter, setFilter] = useState("");
-  const [normalizedFilter, setNormalizedFilter] = useState("");
+  const normalizedFilter = normalizeCommaTerms(filter);
   const [start, setStart] = useState(0);
   const [pageSize, setPageSize] = useState(100);
   const [sortby, setSortby] = useState(initialSortRef.current.sortby);
@@ -386,14 +339,8 @@ export default function App() {
     action: "downloaded" | "uploaded";
     target?: string;
   } | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem("xtc_show_advanced") === "true";
-  });
-  const [cropThumbs, setCropThumbs] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem("cropthumbs") === "true";
-  });
+  const [showAdvanced, setShowAdvanced] = useStoredFlag("xtc_show_advanced");
+  const [cropThumbs, setCropThumbs] = useStoredFlag("cropthumbs");
   const [conversionJob, setConversionJob] = useState<ConversionJob | null>(null);
   const [selectedArchives, setSelectedArchives] = useState<Record<string, ArchiveRecord>>({});
   const [batchState, setBatchState] = useState<{
@@ -410,10 +357,7 @@ export default function App() {
   const [singleUpload, setSingleUpload] = useState<UploadProgressState | null>(null);
   const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
   const [tagSuggestLoading, setTagSuggestLoading] = useState(false);
-  const [settingsPanelCollapsed, setSettingsPanelCollapsed] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(PANEL_STORAGE_KEY) === "true";
-  });
+  const [settingsPanelCollapsed, setSettingsPanelCollapsed] = useStoredFlag(PANEL_STORAGE_KEY);
 
   const [lanraragiBaseUrl, setLanraragiBaseUrl] = useState("");
   const [lanraragiApiKey, setLanraragiApiKey] = useState("");
@@ -423,8 +367,8 @@ export default function App() {
   const [lanraragiError, setLanraragiError] = useState<string | null>(null);
   const [lanraragiNotice, setLanraragiNotice] = useState<string | null>(null);
   const [lanraragiReloadToken, setLanraragiReloadToken] = useState(0);
-  const [servicePanelCollapsed, setServicePanelCollapsed] = useState(() => loadServicePanelCollapsed());
-  const [devicePanelCollapsed, setDevicePanelCollapsed] = useState(() => loadDevicePanelCollapsed());
+  const [servicePanelCollapsed, setServicePanelCollapsed] = useStoredFlag(SERVICE_PANEL_STORAGE_KEY);
+  const [devicePanelCollapsed, setDevicePanelCollapsed] = useStoredFlag(DEVICE_PANEL_STORAGE_KEY);
   const [publicBaseUrl, setPublicBaseUrl] = useState(() => loadStoredPublicBaseUrl());
 
   const [deviceBaseUrl, setDeviceBaseUrl] = useState("http://xteink.local");
@@ -469,113 +413,43 @@ export default function App() {
     () => facetItems.filter((item) => matchesFacetPrefix(item.name, facetPrefix)),
     [facetItems, facetPrefix],
   );
-  const batchJobList = useMemo(
-    () =>
-      Object.values(batchJobs).sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-      ),
-    [batchJobs],
-  );
   const batchRows = useMemo(() => {
-    const orderIndex = new Map<string, number>();
-    batchArchiveOrder.forEach((archiveId, index) => {
-      orderIndex.set(archiveId, index);
-    });
-
-    const used = new Set<string>();
-    const rows: Array<{
-      archiveId: string;
-      title: string;
-      job: ConversionJob | null;
-      upload: UploadProgressState | null;
-      updatedAt: number;
-    }> = [];
-
-    for (const job of batchJobList) {
-      const archiveId = job.archiveId;
-      const title = batchArchiveTitles[archiveId] || archiveId;
-      used.add(archiveId);
-      rows.push({
-        archiveId,
-        title,
-        job,
-        upload: batchUploads[archiveId] || null,
-        updatedAt: new Date(job.updatedAt).getTime(),
-      });
+    const jobByArchiveId = new Map<string, ConversionJob>();
+    for (const job of Object.values(batchJobs)) {
+      jobByArchiveId.set(job.archiveId, job);
     }
+    return batchArchiveOrder.map((archiveId) => ({
+      archiveId,
+      title: batchArchiveTitles[archiveId] || archiveId,
+      job: jobByArchiveId.get(archiveId) || null,
+      upload: batchUploads[archiveId] || null,
+    }));
+  }, [batchArchiveOrder, batchArchiveTitles, batchJobs, batchUploads]);
+  const batchPreviewItems = useMemo(
+    () =>
+      batchRows
+        .map((row) => {
+          if (!row.job) return null;
+          const fromFrame = row.job.convertedFrameVersion > 0;
+          const src = fromFrame
+            ? conversionFrameUrl(row.job.jobId, row.job.convertedFrameVersion)
+            : row.job.currentPagePath
+              ? archivePageUrl(row.job.archiveId, row.job.currentPagePath)
+              : null;
+          if (!src) return null;
 
-    for (const [archiveId, title] of Object.entries(batchArchiveTitles)) {
-      if (used.has(archiveId)) continue;
-      rows.push({
-        archiveId,
-        title,
-        job: null,
-        upload: batchUploads[archiveId] || null,
-        updatedAt: 0,
-      });
-    }
-
-    return rows.sort((a, b) => {
-      const aOrder = orderIndex.get(a.archiveId);
-      const bOrder = orderIndex.get(b.archiveId);
-      if (aOrder !== undefined && bOrder !== undefined && aOrder !== bOrder) {
-        return aOrder - bOrder;
-      }
-      if (aOrder !== undefined) return -1;
-      if (bOrder !== undefined) return 1;
-      if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
-      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
-    });
-  }, [batchArchiveOrder, batchArchiveTitles, batchJobList, batchUploads]);
-  const batchPreviewItems = useMemo(() => {
-    const orderIndex = new Map<string, number>();
-    batchArchiveOrder.forEach((archiveId, index) => {
-      orderIndex.set(archiveId, index);
-    });
-
-    const items = batchRows
-      .map((row) => {
-        if (!row.job) return null;
-        const fromFrame = row.job.convertedFrameVersion > 0;
-        const src = fromFrame
-          ? conversionFrameUrl(row.job.jobId, row.job.convertedFrameVersion)
-          : row.job.currentPagePath
-            ? archivePageUrl(row.job.archiveId, row.job.currentPagePath)
-            : null;
-        if (!src) return null;
-
-        return {
-          archiveId: row.archiveId,
-          title: row.title,
-          src,
-          label: fromFrame ? row.job.currentConvertedFrameLabel || "Converted frame" : row.job.currentPagePath || "Page",
-          order: orderIndex.get(row.archiveId) ?? Number.MAX_SAFE_INTEGER,
-        };
-      })
-      .filter((item): item is { archiveId: string; title: string; src: string; label: string; order: number } => item !== null);
-
-    return items.sort((a, b) => a.order - b.order);
-  }, [batchArchiveOrder, batchRows]);
-
-  useEffect(() => {
-    localStorage.setItem("xtc_show_advanced", showAdvanced ? "true" : "false");
-  }, [showAdvanced]);
-
-  useEffect(() => {
-    localStorage.setItem("cropthumbs", cropThumbs ? "true" : "false");
-  }, [cropThumbs]);
-
-  useEffect(() => {
-    localStorage.setItem(PANEL_STORAGE_KEY, settingsPanelCollapsed ? "true" : "false");
-  }, [settingsPanelCollapsed]);
-
-  useEffect(() => {
-    localStorage.setItem(SERVICE_PANEL_STORAGE_KEY, servicePanelCollapsed ? "true" : "false");
-  }, [servicePanelCollapsed]);
-
-  useEffect(() => {
-    localStorage.setItem(DEVICE_PANEL_STORAGE_KEY, devicePanelCollapsed ? "true" : "false");
-  }, [devicePanelCollapsed]);
+          return {
+            archiveId: row.archiveId,
+            title: row.title,
+            src,
+            label: fromFrame
+              ? row.job.currentConvertedFrameLabel || "Converted frame"
+              : row.job.currentPagePath || "Page",
+          };
+        })
+        .filter((item): item is { archiveId: string; title: string; src: string; label: string } => item !== null),
+    [batchRows],
+  );
 
   useEffect(() => {
     localStorage.setItem(PUBLIC_BASE_URL_STORAGE_KEY, publicBaseUrl);
@@ -586,7 +460,6 @@ export default function App() {
   }, [themeMode]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
     const root = window.document.documentElement;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const applyTheme = () => {
@@ -774,10 +647,6 @@ export default function App() {
   }, [activeFacetNamespace, facetSearch, selectedFacet, lanraragiReloadToken]);
 
   useEffect(() => {
-    setNormalizedFilter(normalizeCommaTerms(filter));
-  }, [filter]);
-
-  useEffect(() => {
     if (viewMode !== "library" || selectedFacet) {
       setTagSuggestions([]);
       setTagSuggestLoading(false);
@@ -860,7 +729,6 @@ export default function App() {
   const nextStep = archives.length || pageSize;
 
   const scrollToTop = () => {
-    if (typeof window === "undefined") return;
     window.scrollTo({ top: 0, behavior: "auto" });
   };
 
@@ -991,10 +859,9 @@ export default function App() {
   };
 
   const deliverCompletedJob = async (params: {
-    archive: ArchiveRecord;
     mode: "download" | "upload";
     jobId: string;
-    uploadRunner?: (jobId: string) => Promise<{ ok: true; fileName: string; fileSize: number; baseUrl: string; path: string }>;
+    downloadName: string;
   }): Promise<{ size: number; target?: string }> => {
     if (params.mode === "download") {
       const blob = await downloadConversionJob(params.jobId);
@@ -1002,19 +869,17 @@ export default function App() {
         throw new Error("Conversion returned an empty file.");
       }
 
-      triggerBlobDownload(blob, buildDownloadName(params.archive));
+      triggerBlobDownload(blob, params.downloadName);
       return { size: blob.size };
     }
 
-    const baseUrl = normalizeDeviceBaseUrlInput(deviceBaseUrl);
+    const baseUrl = normalizeBaseUrlInput(deviceBaseUrl, "Device");
     const path = normalizeDevicePath(deviceTargetPath);
-    const upload = params.uploadRunner
-      ? await params.uploadRunner(params.jobId)
-      : await uploadConversionJob({
-          jobId: params.jobId,
-          baseUrl,
-          path,
-        });
+    const upload = await uploadConversionJob({
+      jobId: params.jobId,
+      baseUrl,
+      path,
+    });
     return {
       size: upload.fileSize,
       target: `${baseUrl}${path}`,
@@ -1057,10 +922,6 @@ export default function App() {
     setLastConversion(null);
     setConversionJob(null);
     setBatchJobs({});
-    for (const timer of Object.values(uploadTickerRef.current)) {
-      window.clearInterval(timer);
-    }
-    uploadTickerRef.current = {};
     setBatchArchiveTitles(
       Object.fromEntries(batch.map((archive) => [archive.arcid, archive.title || archive.filename || archive.arcid])),
     );
@@ -1087,42 +948,38 @@ export default function App() {
       currentTitle: "",
     });
 
+    const setBatchUpload = (archiveId: string, upload: UploadProgressState) => {
+      setBatchUploads((previous) => ({ ...previous, [archiveId]: upload }));
+    };
+    const updateBatch = (
+      change: (previous: NonNullable<typeof batchState>) => Partial<NonNullable<typeof batchState>>,
+    ) => {
+      setBatchState((previous) => (previous ? { ...previous, ...change(previous) } : previous));
+    };
+
     try {
       const effectiveSettings = buildEffectiveSettings(settings, defaultSettings, showAdvanced);
       const queue = [...batch];
       const workerCount = Math.min(BATCH_MAX_PARALLEL, queue.length);
       const failures: string[] = [];
       let nextIndex = 0;
-      const uploadBaseUrl = mode === "upload" ? normalizeDeviceBaseUrlInput(deviceBaseUrl) : "";
+      const uploadBaseUrl = mode === "upload" ? normalizeBaseUrlInput(deviceBaseUrl, "Device") : "";
       const uploadPath = mode === "upload" ? normalizeDevicePath(deviceTargetPath) : "/";
       let uploadQueue = Promise.resolve();
       const uploadTasks: Promise<void>[] = [];
       const enqueueUpload = (params: { archive: ArchiveRecord; jobId: string; archiveTitle: string }): Promise<void> => {
-        setBatchUploads((previous) => ({
-          ...previous,
-          [params.archive.arcid]: {
-            phase: "queued",
-            progress: 3,
-            message: "Queued for device upload",
-          },
-        }));
+        setBatchUpload(params.archive.arcid, {
+          phase: "queued",
+          progress: 3,
+          message: "Queued for device upload",
+        });
         const run = async () => {
-          setBatchState((previous) =>
-            previous
-              ? {
-                  ...previous,
-                  currentTitle: `${params.archiveTitle} (upload)`,
-                }
-              : previous,
-          );
-          setBatchUploads((previous) => ({
-            ...previous,
-            [params.archive.arcid]: {
-              phase: "uploading",
-              progress: 8,
-              message: "Uploading to XTEink (00:00)",
-            },
-          }));
+          updateBatch(() => ({ currentTitle: `${params.archiveTitle} (upload)` }));
+          setBatchUpload(params.archive.arcid, {
+            phase: "uploading",
+            progress: 8,
+            message: "Uploading to XTEink (00:00)",
+          });
           startBatchUploadTicker(params.archive.arcid);
           try {
             const upload = await uploadConversionJob({
@@ -1131,14 +988,11 @@ export default function App() {
               path: uploadPath,
             });
             stopBatchUploadTicker(params.archive.arcid);
-            setBatchUploads((previous) => ({
-              ...previous,
-              [params.archive.arcid]: {
-                phase: "completed",
-                progress: 100,
-                message: "Upload complete",
-              },
-            }));
+            setBatchUpload(params.archive.arcid, {
+              phase: "completed",
+              progress: 100,
+              message: "Upload complete",
+            });
             setLastConversion({
               id: params.archive.arcid,
               title: params.archiveTitle,
@@ -1146,33 +1000,16 @@ export default function App() {
               action: "uploaded",
               target: `${uploadBaseUrl}${uploadPath}`,
             });
-            setBatchState((previous) =>
-              previous
-                ? {
-                    ...previous,
-                    completed: previous.completed + 1,
-                  }
-                : previous,
-            );
+            updateBatch((previous) => ({ completed: previous.completed + 1 }));
           } catch (err) {
             stopBatchUploadTicker(params.archive.arcid);
             failures.push(`${params.archiveTitle}: ${err instanceof Error ? err.message : "Upload failed"}`);
-            setBatchUploads((previous) => ({
-              ...previous,
-              [params.archive.arcid]: {
-                phase: "failed",
-                progress: 100,
-                message: err instanceof Error ? err.message : "Upload failed",
-              },
-            }));
-            setBatchState((previous) =>
-              previous
-                ? {
-                    ...previous,
-                    failed: previous.failed + 1,
-                  }
-                : previous,
-            );
+            setBatchUpload(params.archive.arcid, {
+              phase: "failed",
+              progress: 100,
+              message: err instanceof Error ? err.message : "Upload failed",
+            });
+            updateBatch((previous) => ({ failed: previous.failed + 1 }));
           }
         };
         const chained = uploadQueue.then(run, run);
@@ -1193,15 +1030,10 @@ export default function App() {
 
           const archive = queue[index];
           const archiveTitle = archive.title || archive.filename || archive.arcid;
-          setBatchState((previous) =>
-            previous
-              ? {
-                  ...previous,
-                  active: previous.active + 1,
-                  currentTitle: archiveTitle,
-                }
-              : previous,
-          );
+          updateBatch((previous) => ({
+            active: previous.active + 1,
+            currentTitle: archiveTitle,
+          }));
 
           try {
             const completedJob = await runConversionJob(
@@ -1224,9 +1056,9 @@ export default function App() {
               );
             } else {
               const result = await deliverCompletedJob({
-                archive,
                 mode: "download",
                 jobId: completedJob.jobId,
+                downloadName: completedJob.downloadName || `${archive.arcid}.xtc`,
               });
               setLastConversion({
                 id: archive.arcid,
@@ -1234,44 +1066,20 @@ export default function App() {
                 size: result.size,
                 action: "downloaded",
               });
-              setBatchState((previous) =>
-                previous
-                  ? {
-                      ...previous,
-                      completed: previous.completed + 1,
-                    }
-                  : previous,
-              );
+              updateBatch((previous) => ({ completed: previous.completed + 1 }));
             }
           } catch (err) {
             failures.push(`${archiveTitle}: ${err instanceof Error ? err.message : "Conversion failed"}`);
             if (mode === "upload") {
-              setBatchUploads((previous) => ({
-                ...previous,
-                [archive.arcid]: {
-                  phase: "failed",
-                  progress: 100,
-                  message: err instanceof Error ? err.message : "Conversion failed",
-                },
-              }));
+              setBatchUpload(archive.arcid, {
+                phase: "failed",
+                progress: 100,
+                message: err instanceof Error ? err.message : "Conversion failed",
+              });
             }
-            setBatchState((previous) =>
-              previous
-                ? {
-                    ...previous,
-                    failed: previous.failed + 1,
-                  }
-                : previous,
-            );
+            updateBatch((previous) => ({ failed: previous.failed + 1 }));
           } finally {
-            setBatchState((previous) =>
-              previous
-                ? {
-                    ...previous,
-                    active: Math.max(0, previous.active - 1),
-                  }
-                : previous,
-            );
+            updateBatch((previous) => ({ active: Math.max(0, previous.active - 1) }));
           }
         }
       };
@@ -1292,23 +1100,10 @@ export default function App() {
         setSelectedArchives({});
       }
 
-      setBatchState((previous) =>
-        previous
-          ? {
-              ...previous,
-              currentTitle: "Done",
-            }
-          : previous,
-      );
+      updateBatch(() => ({ currentTitle: "Done" }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Batch conversion failed");
     } finally {
-      setConvertingId(null);
-      setConversionJob(null);
-      for (const timer of Object.values(uploadTickerRef.current)) {
-        window.clearInterval(timer);
-      }
-      uploadTickerRef.current = {};
       setTimeout(() => {
         setBatchState(null);
         setBatchJobs({});
@@ -1317,14 +1112,6 @@ export default function App() {
         setBatchUploads({});
       }, 1200);
     }
-  };
-
-  const onConvertSelected = async () => {
-    await runSelectedAction("download");
-  };
-
-  const onUploadSelected = async () => {
-    await runSelectedAction("upload");
   };
 
   const runSingleAction = async (archive: ArchiveRecord, mode: "download" | "upload") => {
@@ -1352,17 +1139,12 @@ export default function App() {
         startSingleUploadTicker();
       }
       const result = await deliverCompletedJob({
-        archive,
         mode,
         jobId: completedJob.jobId,
+        downloadName: completedJob.downloadName || `${archive.arcid}.xtc`,
       });
       if (mode === "upload") {
         stopSingleUploadTicker();
-        setSingleUpload({
-          phase: "completed",
-          progress: 100,
-          message: "Upload complete",
-        });
       }
       setLastConversion({
         id: archive.arcid,
@@ -1399,14 +1181,6 @@ export default function App() {
     }
   };
 
-  const onConvert = async (archive: ArchiveRecord) => {
-    await runSingleAction(archive, "download");
-  };
-
-  const onUpload = async (archive: ArchiveRecord) => {
-    await runSingleAction(archive, "upload");
-  };
-
   const switchMode = (mode: ViewMode) => {
     setViewMode(mode);
     setSelectedFacet(null);
@@ -1421,8 +1195,10 @@ export default function App() {
     setLanraragiNotice(null);
     setLanraragiSaving(true);
     try {
-      const normalizedBaseUrl = normalizeLanraragiBaseUrlInput(lanraragiBaseUrl);
-      const normalizedPublicBaseUrl = normalizePublicBaseUrlInput(publicBaseUrl);
+      const normalizedBaseUrl = normalizeBaseUrlInput(lanraragiBaseUrl, "LANraragi");
+      const normalizedPublicBaseUrl = publicBaseUrl.trim()
+        ? normalizeBaseUrlInput(publicBaseUrl, "Public base URL")
+        : "";
       const payload: { baseUrl: string; apiKey?: string } = {
         baseUrl: normalizedBaseUrl,
       };
@@ -1451,7 +1227,7 @@ export default function App() {
     setDeviceNotice(null);
     setDeviceSaving(true);
     try {
-      const normalizedBaseUrl = normalizeDeviceBaseUrlInput(deviceBaseUrl);
+      const normalizedBaseUrl = normalizeBaseUrlInput(deviceBaseUrl, "Device");
       const normalizedPath = normalizeDevicePath(deviceTargetPath);
       const saved = await updateDeviceDefaults({
         baseUrl: normalizedBaseUrl,
@@ -1472,7 +1248,7 @@ export default function App() {
     setDeviceLoading(true);
     setDeviceError(null);
     try {
-      const baseUrl = normalizeDeviceBaseUrlInput(deviceBaseUrl);
+      const baseUrl = normalizeBaseUrlInput(deviceBaseUrl, "Device");
       const response = await fetchDeviceFiles({
         baseUrl,
         path: "/",
@@ -1494,7 +1270,7 @@ export default function App() {
     setDeviceLoading(true);
     setDeviceError(null);
     try {
-      const baseUrl = normalizeDeviceBaseUrlInput(deviceBaseUrl);
+      const baseUrl = normalizeBaseUrlInput(deviceBaseUrl, "Device");
       const parentPath = normalizeDevicePath(deviceTargetPath);
       await createDeviceFolder({
         baseUrl,
@@ -1504,14 +1280,7 @@ export default function App() {
       const nextPath = joinDevicePath(parentPath, name);
       setDeviceTargetPath(nextPath);
       setNewDeviceFolderName("");
-      const response = await fetchDeviceFiles({
-        baseUrl,
-        path: "/",
-      });
-      const directories = response.files
-        .filter((entry) => entry.isDirectory)
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-      setDeviceRootDirs(directories);
+      await refreshDeviceRootFolders();
     } catch (err) {
       setDeviceError(err instanceof Error ? err.message : "Failed to create device folder");
     } finally {
@@ -1619,7 +1388,7 @@ export default function App() {
                   onChange={(e) => setLanraragiBaseUrl(e.target.value)}
                   onBlur={() => {
                     try {
-                      setLanraragiBaseUrl(normalizeLanraragiBaseUrlInput(lanraragiBaseUrl));
+                      setLanraragiBaseUrl(normalizeBaseUrlInput(lanraragiBaseUrl, "LANraragi"));
                     } catch {
                       // Keep raw value so user can continue editing.
                     }
@@ -1643,7 +1412,9 @@ export default function App() {
                   onChange={(e) => setPublicBaseUrl(e.target.value)}
                   onBlur={() => {
                     try {
-                      setPublicBaseUrl(normalizePublicBaseUrlInput(publicBaseUrl));
+                      setPublicBaseUrl(
+                        publicBaseUrl.trim() ? normalizeBaseUrlInput(publicBaseUrl, "Public base URL") : "",
+                      );
                     } catch {
                       // Keep raw value so user can continue editing.
                     }
@@ -1705,7 +1476,7 @@ export default function App() {
                   onChange={(e) => setDeviceBaseUrl(e.target.value)}
                   onBlur={() => {
                     try {
-                      setDeviceBaseUrl(normalizeDeviceBaseUrlInput(deviceBaseUrl));
+                      setDeviceBaseUrl(normalizeBaseUrlInput(deviceBaseUrl, "Device"));
                     } catch {
                       // Keep raw value so user can continue editing.
                     }
@@ -2162,11 +1933,7 @@ export default function App() {
                     <img
                       src={conversionPreviewSrc}
                       alt={showingConvertedFrame ? "Current converted frame" : `Current page ${conversionJob.completedPages}`}
-                      onError={(event) => {
-                        event.currentTarget.onerror = null;
-                        event.currentTarget.src =
-                          "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
-                      }}
+                      onError={handlePreviewImageError}
                     />
                     <small>
                       {showingConvertedFrame ? "Converted frame" : "Source page"}: {conversionPreviewLabel}
@@ -2222,11 +1989,7 @@ export default function App() {
                         <img
                           src={item.src}
                           alt={`Current preview for ${item.title}`}
-                          onError={(event) => {
-                            event.currentTarget.onerror = null;
-                            event.currentTarget.src =
-                              "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
-                          }}
+                          onError={handlePreviewImageError}
                         />
                         <small>
                           {item.title}: {item.label}
@@ -2284,7 +2047,7 @@ export default function App() {
               <button
                 disabled={selectedCount === 0 || isBatchRunning || convertingId !== null}
                 onClick={() => {
-                  void onConvertSelected();
+                  void runSelectedAction("download");
                 }}
               >
                 Convert + download selected
@@ -2293,114 +2056,113 @@ export default function App() {
                 className="secondary-btn"
                 disabled={selectedCount === 0 || isBatchRunning || convertingId !== null}
                 onClick={() => {
-                  void onUploadSelected();
+                  void runSelectedAction("upload");
                 }}
               >
                 Convert + upload selected
               </button>
             </div>
 
-            <div className="stats-row">
-              <span>{loading ? "Loading archives..." : `${archives.length} shown / ${total} total`}</span>
-              <div className="pager">
-                <button disabled={!canPrev || loading} onClick={goPrevPage}>
-                  Previous
-                </button>
-                <button disabled={!canNext || loading} onClick={goNextPage}>
-                  Next
-                </button>
-              </div>
-            </div>
+            {(() => {
+              const pagerRow = (
+                <div className="stats-row">
+                  <span>{loading ? "Loading archives..." : `${archives.length} shown / ${total} total`}</span>
+                  <div className="pager">
+                    <button disabled={!canPrev || loading} onClick={goPrevPage}>
+                      Previous
+                    </button>
+                    <button disabled={!canNext || loading} onClick={goNextPage}>
+                      Next
+                    </button>
+                  </div>
+                </div>
+              );
+              return (
+                <>
+                  {pagerRow}
 
-            <section className="archive-grid">
-              {archives.map((archive) => {
-                const tags = parseTags(archive.tags || "");
-                const artists = namespaceValues(tags, "artist");
-                const groups = namespaceValues(tags, "group");
-                const isSelected = Boolean(selectedArchives[archive.arcid]);
+                  <section className="archive-grid">
+                    {archives.map((archive) => {
+                      const tags = parseTags(archive.tags || "");
+                      const artists = namespaceValues(tags, "artist");
+                      const groups = namespaceValues(tags, "group");
+                      const isSelected = Boolean(selectedArchives[archive.arcid]);
 
-                return (
-                  <article className={`archive-card ${isSelected ? "selected" : ""}`} key={archive.arcid}>
-                    <label className="archive-select">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={(e) => toggleArchiveSelection(archive, e.target.checked)}
-                        disabled={isBatchRunning}
-                      />
-                      Select
-                    </label>
-                    <div className={`cover-frame ${cropThumbs ? "crop" : "nocrop"}`}>
-                      <img src={thumbnailUrl(archive.arcid)} alt={archive.title} loading="lazy" />
-                    </div>
+                      return (
+                        <article className={`archive-card ${isSelected ? "selected" : ""}`} key={archive.arcid}>
+                          <label className="archive-select">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => toggleArchiveSelection(archive, e.target.checked)}
+                              disabled={isBatchRunning}
+                            />
+                            Select
+                          </label>
+                          <div className={`cover-frame ${cropThumbs ? "crop" : "nocrop"}`}>
+                            <img src={thumbnailUrl(archive.arcid)} alt={archive.title} loading="lazy" />
+                          </div>
 
-                    <div className="tag-hover-panel" role="region" aria-label="Archive tags">
-                      <div className="tag-hover-header">Tags</div>
-                      <div className="tag-hover-list">
-                        {tags.length > 0 ? (
-                          <ul>
-                            {tags.map((tag) => (
-                              <li key={`${archive.arcid}-${tag}`}>{formatUnixTag(tag)}</li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p>No tags</p>
-                        )}
-                      </div>
-                    </div>
+                          <div className="tag-hover-panel" role="region" aria-label="Archive tags">
+                            <div className="tag-hover-header">Tags</div>
+                            <div className="tag-hover-list">
+                              {tags.length > 0 ? (
+                                <ul>
+                                  {tags.map((tag) => (
+                                    <li key={`${archive.arcid}-${tag}`}>{formatUnixTag(tag)}</li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <p>No tags</p>
+                              )}
+                            </div>
+                          </div>
 
-                    <div className="card-body">
-                      <h3>{archive.title || archive.filename || archive.arcid}</h3>
-                      <div className="credit-line">
-                        <strong>Artist:</strong> <span>{artists.length > 0 ? artists.join(", ") : "Unknown"}</span>
-                      </div>
-                      <div className="credit-line">
-                        <strong>Group:</strong> <span>{groups.length > 0 ? groups.join(", ") : "Unknown"}</span>
-                      </div>
+                          <div className="card-body">
+                            <h3>{archive.title || archive.filename || archive.arcid}</h3>
+                            <div className="credit-line">
+                              <strong>Artist:</strong> <span>{artists.length > 0 ? artists.join(", ") : "Unknown"}</span>
+                            </div>
+                            <div className="credit-line">
+                              <strong>Group:</strong> <span>{groups.length > 0 ? groups.join(", ") : "Unknown"}</span>
+                            </div>
 
-                      <p className="summary">{archive.summary || "No summary"}</p>
-                      <div className="meta-line">
-                        <span title={archive.arcid}>ID {archive.arcid.slice(0, 8)}</span>
-                        <span>{archive.extension.toUpperCase()}</span>
-                        <span>{archive.pagecount || 0} pages</span>
-                        <span>{formatSize(archive.size || 0)}</span>
-                      </div>
-                      <div className="card-actions">
-                        <button
-                          disabled={isBatchRunning || convertingId !== null}
-                          onClick={() => {
-                            void onConvert(archive);
-                          }}
-                        >
-                          {convertingId === archive.arcid ? "Converting..." : "Convert and download XTC"}
-                        </button>
-                        <button
-                          className="secondary-btn"
-                          disabled={isBatchRunning || convertingId !== null}
-                          onClick={() => {
-                            void onUpload(archive);
-                          }}
-                        >
-                          {convertingId === archive.arcid ? "Converting..." : "Convert and upload to XTEink"}
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </section>
+                            <p className="summary">{archive.summary || "No summary"}</p>
+                            <div className="meta-line">
+                              <span title={archive.arcid}>ID {archive.arcid.slice(0, 8)}</span>
+                              <span>{archive.extension.toUpperCase()}</span>
+                              <span>{archive.pagecount || 0} pages</span>
+                              <span>{formatSize(archive.size || 0)}</span>
+                            </div>
+                            <div className="card-actions">
+                              <button
+                                disabled={isBatchRunning || convertingId !== null}
+                                onClick={() => {
+                                  void runSingleAction(archive, "download");
+                                }}
+                              >
+                                {convertingId === archive.arcid ? "Converting..." : "Convert and download XTC"}
+                              </button>
+                              <button
+                                className="secondary-btn"
+                                disabled={isBatchRunning || convertingId !== null}
+                                onClick={() => {
+                                  void runSingleAction(archive, "upload");
+                                }}
+                              >
+                                {convertingId === archive.arcid ? "Converting..." : "Convert and upload to XTEink"}
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </section>
 
-            <div className="stats-row bottom-pager-row">
-              <span>{loading ? "Loading archives..." : `${archives.length} shown / ${total} total`}</span>
-              <div className="pager">
-                <button disabled={!canPrev || loading} onClick={goPrevPage}>
-                  Previous
-                </button>
-                <button disabled={!canNext || loading} onClick={goNextPage}>
-                  Next
-                </button>
-              </div>
-            </div>
+                  {pagerRow}
+                </>
+              );
+            })()}
           </>
         )}
       </main>
