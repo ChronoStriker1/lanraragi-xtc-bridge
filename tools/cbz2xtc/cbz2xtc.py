@@ -231,7 +231,7 @@ def optimize_image(img_data, output_path_base, page_num, suffix=""):
                     output_page = output_path_base.parent / f"{page_num:04d}{suffix}_0_overview.png"
                     save_with_padding(page_view, output_page, padcolor=PADDING_COLOR)
 
-            if OVERLAP or DESIRED_V_OVERLAP_SEGMENTS or SET_H_OVERLAP_SEGMENTS:
+            if OVERLAP:
                 # DESIRED_V_OVERLAP_SEGMENTS = 3
                 # SET_H_OVERLAP_SEGMENTS = 1
                 # MINIMUM_V_OVERLAP_PERCENT = 5
