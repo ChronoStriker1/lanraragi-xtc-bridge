@@ -60,7 +60,7 @@ export function settingsToCbz2xtcArgs(settings: ConversionSettings): string[] {
   if (Number.isInteger(settings.hsplitCount) && settings.hsplitCount !== null && settings.hsplitCount > 0) {
     args.push("--hsplit-count", String(settings.hsplitCount));
   }
-  if (typeof settings.hsplitOverlap === "number" && Number.isFinite(settings.hsplitOverlap) && settings.hsplitOverlap > 0) {
+  if (typeof settings.hsplitOverlap === "number" && Number.isFinite(settings.hsplitOverlap) && settings.hsplitOverlap >= 0) {
     args.push("--hsplit-overlap", String(settings.hsplitOverlap));
   }
   if (Number.isInteger(settings.hsplitMaxWidth) && settings.hsplitMaxWidth !== null && settings.hsplitMaxWidth > 0) {
