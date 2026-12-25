@@ -60,6 +60,19 @@ def find_png2xtc():
     return None
 
 
+def to_grayscale(img):
+    if img.mode in ("RGBA", "LA", "PA", "RGBa", "La") or (img.mode in ("P", "L", "RGB") and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.getchannel("A"))
+        return bg.convert("L")
+    if img.mode == "CMYK":
+        return img.convert("RGB").convert("L")
+    if img.mode != "L":
+        return img.convert("L")
+    return img
+
+
 def optimize_image(img_data, output_path_base, page_num, suffix=""):
     """
     Optimize image for XTEink X4:
@@ -73,7 +86,7 @@ def optimize_image(img_data, output_path_base, page_num, suffix=""):
     """
     try:
         from io import BytesIO
-        uncropped_img = Image.open(BytesIO(img_data))
+        uncropped_img = to_grayscale(Image.open(BytesIO(img_data)))
 
         if suffix == ".1":
             #left half of a spread
@@ -103,8 +116,6 @@ def optimize_image(img_data, output_path_base, page_num, suffix=""):
 
         if SAMPLE_SET:
             if str(page_num) in SAMPLE_PAGES:
-                if uncropped_img.mode != 'L':
-                    uncropped_img = uncropped_img.convert('L')
                 font = ImageFont.load_default(size=100)
                 text_color = 0
                 box_color = 255
@@ -169,10 +180,6 @@ def optimize_image(img_data, output_path_base, page_num, suffix=""):
             uncropped_img = ImageOps.autocontrast(uncropped_img, cutoff=(black_cutoff,white_cutoff), preserve_tone=True)
             # uncropped_img = ImageOps.autocontrast(uncropped_img, cutoff=(8,35), preserve_tone=True)
 
-        # Convert to grayscale
-        if uncropped_img.mode != 'L':
-            uncropped_img = uncropped_img.convert('L')
-        
         img = uncropped_img
         width, height = img.size
 
