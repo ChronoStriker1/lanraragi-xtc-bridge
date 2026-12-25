@@ -696,6 +696,8 @@ async function runCbz2xtc(params: {
           framePath: previewPath,
           frameLabel: path.basename(sourceFrame.path),
         });
+      } catch {
+        return;
       } finally {
         polling = false;
       }
