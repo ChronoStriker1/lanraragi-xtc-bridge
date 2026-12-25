@@ -28,18 +28,25 @@ export class LanraragiClient {
     return url.toString();
   }
 
-  private async fetchJson<T>(pathname: string, query?: Record<string, QueryValue>): Promise<T> {
-    const response = await fetch(this.buildUrl(pathname, query), {
-      headers: {
-        ...(makeAuthHeader(this.apiKey) ? { Authorization: makeAuthHeader(this.apiKey)! } : {}),
-      },
+  private async request(url: string | URL, label: string, maxErrorLen = 200): Promise<Response> {
+    const auth = makeAuthHeader(this.apiKey);
+    const response = await fetch(url, {
+      headers: auth ? { Authorization: auth } : {},
     });
 
     if (!response.ok) {
+      if (maxErrorLen <= 0) {
+        throw new Error(`${label} (${response.status})`);
+      }
       const text = await response.text();
-      throw new Error(`LANraragi request failed (${response.status}): ${text.slice(0, 200)}`);
+      throw new Error(`${label} (${response.status}): ${text.slice(0, maxErrorLen)}`);
     }
 
+    return response;
+  }
+
+  private async fetchJson<T>(pathname: string, query?: Record<string, QueryValue>): Promise<T> {
+    const response = await this.request(this.buildUrl(pathname, query), "LANraragi request failed");
     return (await response.json()) as T;
   }
 
@@ -48,19 +55,12 @@ export class LanraragiClient {
   }
 
   async searchArchives(params: {
-    filter?: string;
-    start?: number;
-    sortby?: string;
-    order?: "asc" | "desc";
-    category?: string;
+    filter: string;
+    start: number;
+    sortby: string;
+    order: "asc" | "desc";
   }): Promise<SearchResponse> {
-    return this.fetchJson<SearchResponse>("/api/search", {
-      filter: params.filter ?? "",
-      start: params.start ?? 0,
-      sortby: params.sortby ?? "title",
-      order: params.order ?? "asc",
-      category: params.category ?? "",
-    });
+    return this.fetchJson<SearchResponse>("/api/search", params);
   }
 
   async getArchiveMetadata(id: string): Promise<ArchiveRecord> {
@@ -81,52 +81,26 @@ export class LanraragiClient {
   }
 
   async getArchiveThumbnail(id: string): Promise<Response> {
-    const response = await fetch(this.buildUrl(`/api/archives/${encodeURIComponent(id)}/thumbnail`), {
-      headers: {
-        ...(makeAuthHeader(this.apiKey) ? { Authorization: makeAuthHeader(this.apiKey)! } : {}),
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Thumbnail request failed (${response.status})`);
-    }
-
-    return response;
+    return this.request(
+      this.buildUrl(`/api/archives/${encodeURIComponent(id)}/thumbnail`),
+      "Thumbnail request failed",
+      0,
+    );
   }
 
   async getArchivePage(id: string, pagePath: string): Promise<Response> {
-    const response = await fetch(
-      this.buildUrl(`/api/archives/${encodeURIComponent(id)}/page`, {
-        path: pagePath,
-      }),
-      {
-        headers: {
-          ...(makeAuthHeader(this.apiKey) ? { Authorization: makeAuthHeader(this.apiKey)! } : {}),
-        },
-      },
+    return this.request(
+      this.buildUrl(`/api/archives/${encodeURIComponent(id)}/page`, { path: pagePath }),
+      "Page request failed",
+      120,
     );
-
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(`Page request failed (${response.status}): ${text.slice(0, 120)}`);
-    }
-
-    return response;
   }
 
   async downloadArchive(id: string): Promise<Response> {
-    const response = await fetch(this.buildUrl(`/api/archives/${encodeURIComponent(id)}/download`), {
-      headers: {
-        ...(makeAuthHeader(this.apiKey) ? { Authorization: makeAuthHeader(this.apiKey)! } : {}),
-      },
-    });
-
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(`Archive download failed (${response.status}): ${text.slice(0, 200)}`);
-    }
-
-    return response;
+    return this.request(
+      this.buildUrl(`/api/archives/${encodeURIComponent(id)}/download`),
+      "Archive download failed",
+    );
   }
 
   async downloadByPageUrl(pagePathOrUrl: string): Promise<Response> {
@@ -138,17 +112,6 @@ export class LanraragiClient {
       url.searchParams.set("key", this.apiKey);
     }
 
-    const response = await fetch(url, {
-      headers: {
-        ...(makeAuthHeader(this.apiKey) ? { Authorization: makeAuthHeader(this.apiKey)! } : {}),
-      },
-    });
-
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(`Page fetch failed (${response.status}): ${text.slice(0, 120)}`);
-    }
-
-    return response;
+    return this.request(url, "Page fetch failed", 120);
   }
 }

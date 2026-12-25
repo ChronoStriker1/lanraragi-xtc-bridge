@@ -1,4 +1,5 @@
 import { normalizeDeviceBaseUrl, normalizeDevicePath } from "./xteink-client";
+import { logError } from "./logger";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -23,7 +24,10 @@ function loadPersistedSettings(filePath: string): Partial<DeviceSettings> | null
     const raw = readFileSync(filePath, "utf8");
     const parsed = JSON.parse(raw) as Partial<DeviceSettings>;
     return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
+  } catch (error) {
+    logError(
+      `Failed to load device settings from ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return null;
   }
 }
@@ -33,26 +37,23 @@ function saveSettings(filePath: string, settings: DeviceSettings): void {
   writeFileSync(filePath, JSON.stringify(settings, null, 2), "utf8");
 }
 
-export function createDeviceConnectionManager(input: DeviceSettings & { filePath?: string }): DeviceConnectionManager {
+export function createDeviceConnectionManager(input: DeviceSettings & { filePath: string }): DeviceConnectionManager {
   let baseUrl = normalizeDeviceBaseUrl(input.baseUrl);
   let path = normalizeDevicePath(input.path);
-  const settingsFile = input.filePath || "";
 
-  if (settingsFile) {
-    const persisted = loadPersistedSettings(settingsFile);
-    if (persisted?.baseUrl) {
-      try {
-        baseUrl = normalizeDeviceBaseUrl(persisted.baseUrl);
-      } catch {
-        // Ignore invalid persisted base URL.
-      }
+  const persisted = loadPersistedSettings(input.filePath);
+  if (persisted?.baseUrl) {
+    try {
+      baseUrl = normalizeDeviceBaseUrl(persisted.baseUrl);
+    } catch {
+      // Ignore invalid persisted base URL.
     }
-    if (persisted?.path) {
-      try {
-        path = normalizeDevicePath(persisted.path);
-      } catch {
-        // Ignore invalid persisted path.
-      }
+  }
+  if (persisted?.path) {
+    try {
+      path = normalizeDevicePath(persisted.path);
+    } catch {
+      // Ignore invalid persisted path.
     }
   }
 
@@ -68,9 +69,7 @@ export function createDeviceConnectionManager(input: DeviceSettings & { filePath
       if (next.path !== undefined) {
         path = normalizeDevicePath(next.path);
       }
-      if (settingsFile) {
-        saveSettings(settingsFile, { baseUrl, path });
-      }
+      saveSettings(input.filePath, { baseUrl, path });
       return {
         baseUrl,
         path,

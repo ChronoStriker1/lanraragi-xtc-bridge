@@ -58,43 +58,19 @@ const convertBodySchema = z.object({
   settings: conversionSettingsSchema.optional(),
 });
 
-const deviceFilesQuerySchema = z.object({
+const deviceTargetSchema = z.object({
   baseUrl: z.string().optional(),
   path: z.string().optional(),
 });
 
-const deviceMkdirBodySchema = z.object({
-  baseUrl: z.string().optional(),
-  path: z.string().optional(),
+const deviceMkdirBodySchema = deviceTargetSchema.extend({
   name: z.string().min(1).max(120),
-});
-
-const uploadJobBodySchema = z.object({
-  baseUrl: z.string().optional(),
-  path: z.string().optional(),
 });
 
 const lanraragiSettingsBodySchema = z.object({
   baseUrl: z.string().optional(),
   apiKey: z.string().optional(),
 });
-
-const deviceSettingsBodySchema = z.object({
-  baseUrl: z.string().optional(),
-  path: z.string().optional(),
-});
-
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-
-function isCompletePngBuffer(buffer: Buffer): boolean {
-  if (buffer.length < PNG_SIGNATURE.length + PNG_IEND_CHUNK.length) {
-    return false;
-  }
-  const signature = buffer.subarray(0, PNG_SIGNATURE.length);
-  const tail = buffer.subarray(buffer.length - PNG_IEND_CHUNK.length);
-  return signature.equals(PNG_SIGNATURE) && tail.equals(PNG_IEND_CHUNK);
-}
 
 function resolveSettings(input?: z.infer<typeof conversionSettingsSchema>) {
   return {
@@ -188,9 +164,16 @@ export function createApiRouter(
     });
   });
 
+  const resolveDevice = (input: { baseUrl?: string; path?: string }) => {
+    const defaults = device.getSettings();
+    const baseUrl = normalizeDeviceBaseUrl(input.baseUrl || defaults.baseUrl);
+    const devicePath = normalizeDevicePath(input.path || defaults.path);
+    return { baseUrl, devicePath, client: new XteinkClient(baseUrl) };
+  };
+
   app.post("/device/settings", async (c) => {
     const bodyJson = await c.req.json().catch(() => ({}));
-    const parsed = deviceSettingsBodySchema.safeParse(bodyJson);
+    const parsed = deviceTargetSchema.safeParse(bodyJson);
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
@@ -217,24 +200,21 @@ export function createApiRouter(
   });
 
   app.get("/device/files", async (c) => {
-    const parsed = deviceFilesQuerySchema.safeParse(c.req.query());
+    const parsed = deviceTargetSchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
 
-    const defaults = device.getSettings();
-    let baseUrl: string;
+    let resolved: ReturnType<typeof resolveDevice>;
     try {
-      baseUrl = normalizeDeviceBaseUrl(parsed.data.baseUrl || defaults.baseUrl);
+      resolved = resolveDevice(parsed.data);
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : "Invalid device URL" }, 400);
     }
-    const devicePath = normalizeDevicePath(parsed.data.path || defaults.path);
-    const client = new XteinkClient(baseUrl);
-    const files = await client.listFiles(devicePath);
+    const files = await resolved.client.listFiles(resolved.devicePath);
     return c.json({
-      baseUrl,
-      path: devicePath,
+      baseUrl: resolved.baseUrl,
+      path: resolved.devicePath,
       files,
     });
   });
@@ -246,21 +226,18 @@ export function createApiRouter(
       return c.json({ error: parsed.error.flatten() }, 400);
     }
 
-    const defaults = device.getSettings();
-    let baseUrl: string;
+    let resolved: ReturnType<typeof resolveDevice>;
     try {
-      baseUrl = normalizeDeviceBaseUrl(parsed.data.baseUrl || defaults.baseUrl);
+      resolved = resolveDevice(parsed.data);
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : "Invalid device URL" }, 400);
     }
-    const devicePath = normalizeDevicePath(parsed.data.path || defaults.path);
-    const client = new XteinkClient(baseUrl);
-    await client.createFolder(devicePath, parsed.data.name);
+    await resolved.client.createFolder(resolved.devicePath, parsed.data.name);
 
     return c.json({
       ok: true,
-      baseUrl,
-      path: devicePath,
+      baseUrl: resolved.baseUrl,
+      path: resolved.devicePath,
       name: parsed.data.name.trim(),
     });
   });
@@ -412,14 +389,7 @@ export function createApiRouter(
       settings,
     });
     try {
-      return await streamFileAsResponse({
-        filePath: artifact.filePath,
-        downloadName: artifact.downloadName,
-        contentType: "application/octet-stream",
-        onDone: () => {
-          void artifact.dispose();
-        },
-      });
+      return await streamFileAsResponse(artifact);
     } catch (error) {
       await artifact.dispose();
       throw error;
@@ -470,13 +440,13 @@ export function createApiRouter(
     const jobId = c.req.param("jobId");
     if (!jobId) return c.json({ error: "Missing job id" }, 400);
 
-    const frame = await getConversionJobFrame(jobId);
-    if (!frame) {
+    const framePath = getConversionJobFrame(jobId);
+    if (!framePath) {
       return c.json({ error: "Frame not available" }, 404);
     }
 
-    const buffer = await readFile(frame.filePath).catch(() => null);
-    if (!buffer || !isCompletePngBuffer(buffer)) {
+    const buffer = await readFile(framePath).catch(() => null);
+    if (!buffer) {
       return c.json({ error: "Frame not available" }, 404);
     }
 
@@ -500,14 +470,7 @@ export function createApiRouter(
     }
 
     try {
-      return await streamFileAsResponse({
-        filePath: claimed.artifact.filePath,
-        downloadName: claimed.artifact.downloadName,
-        contentType: "application/octet-stream",
-        onDone: () => {
-          void claimed.artifact.dispose();
-        },
-      });
+      return await streamFileAsResponse(claimed.artifact);
     } catch (error) {
       claimed.restore();
       throw error;
@@ -520,15 +483,14 @@ export function createApiRouter(
     if (!jobId) return c.json({ error: "Missing job id" }, 400);
 
     const bodyJson = await c.req.json().catch(() => ({}));
-    const parsedBody = uploadJobBodySchema.safeParse(bodyJson);
+    const parsedBody = deviceTargetSchema.safeParse(bodyJson);
     if (!parsedBody.success) {
       return c.json({ error: parsedBody.error.flatten() }, 400);
     }
 
-    let baseUrl: string;
-    const defaults = device.getSettings();
+    let resolved: ReturnType<typeof resolveDevice>;
     try {
-      baseUrl = normalizeDeviceBaseUrl(parsedBody.data.baseUrl || defaults.baseUrl);
+      resolved = resolveDevice(parsedBody.data);
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : "Invalid device URL" }, 400);
     }
@@ -537,8 +499,7 @@ export function createApiRouter(
     if (!artifact) {
       return c.json({ error: "Job is not ready for upload" }, 409);
     }
-    const devicePath = normalizeDevicePath(parsedBody.data.path || defaults.path);
-    const deviceClient = new XteinkClient(baseUrl);
+    const { baseUrl, devicePath, client: deviceClient } = resolved;
     const uploadStartAt = Date.now();
     const artifactName = artifact.downloadName || `${jobId}.xtc`;
     logInfo(

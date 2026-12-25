@@ -47,3 +47,37 @@ export type ConversionSettings = {
   vsplitMinOverlap: number | null;
   sampleSet: string;
 };
+
+export type JobStatus = "queued" | "running" | "completed" | "failed";
+
+export type JobPage = {
+  label: string;
+  done: boolean;
+};
+
+export type ConversionJobSnapshot = {
+  jobId: string;
+  archiveId: string;
+  status: JobStatus;
+  stage: string;
+  message: string;
+  progress: number;
+  totalPages: number;
+  completedPages: number;
+  pages: JobPage[];
+  currentPagePath: string | null;
+  currentConvertedFrameLabel: string | null;
+  convertedFrameVersion: number;
+  error: string | null;
+  downloadName: string | null;
+  fileSize: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type XteinkFileEntry = {
+  name: string;
+  size: number;
+  isDirectory: boolean;
+  isEpub: boolean;
+};

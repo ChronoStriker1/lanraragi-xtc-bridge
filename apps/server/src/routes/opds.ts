@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { convertArchiveToXtc } from "../lib/conversion";
 import type { AppConfig } from "../lib/config";
@@ -123,13 +123,11 @@ function renderArchiveEntry(config: AppConfig, arc: ArchiveRecord): string {
   </entry>`;
 }
 
-function resolveDownloadArchiveId(path: string, rawParamId?: string): string | null {
-  const direct = (rawParamId ?? "").trim().replace(/\.xtc$/i, "");
-  if (direct) return decodeURIComponent(direct);
-
-  const m = path.match(/\/download\/([^/]+?)(?:\.xtc)?$/i);
-  if (!m || !m[1]) return null;
-  return decodeURIComponent(m[1]);
+function atomResponse(c: Context, body: string) {
+  return c.body(body, 200, {
+    "content-type": "application/atom+xml; charset=utf-8",
+    "cache-control": "no-store",
+  });
 }
 
 function bucketForFacetName(name: string): string {
@@ -199,6 +197,16 @@ async function renderArchiveListFeed(params: {
   const hasNext = !reachedEnd && start + archives.length < recordsFiltered;
   const listingTitle = params.title?.trim() || (params.q ? `Results: ${params.q}` : "Archives");
 
+  const pageHref = (page: number) =>
+    `${params.feedPath}${qs({
+      q: params.q,
+      title: params.title,
+      page,
+      pageSize: params.pageSize,
+      sortby: params.sortby,
+      order: params.order,
+    })}`;
+
   const entries: string[] = [];
   if (params.includeHomeLink) {
     entries.push(
@@ -214,14 +222,7 @@ async function renderArchiveListFeed(params: {
       renderNavigationEntry({
         id: `${baseUrl(params.config)}${params.feedPath}#prev-${params.page - 1}`,
         title: "Previous Page",
-        href: `${params.feedPath}${qs({
-          q: params.q,
-          title: params.title,
-          page: params.page - 1,
-          pageSize: params.pageSize,
-          sortby: params.sortby,
-          order: params.order,
-        })}`,
+        href: pageHref(params.page - 1),
       }),
     );
   }
@@ -230,14 +231,7 @@ async function renderArchiveListFeed(params: {
       renderNavigationEntry({
         id: `${baseUrl(params.config)}${params.feedPath}#next-${params.page + 1}`,
         title: "Next Page",
-        href: `${params.feedPath}${qs({
-          q: params.q,
-          title: params.title,
-          page: params.page + 1,
-          pageSize: params.pageSize,
-          sortby: params.sortby,
-          order: params.order,
-        })}`,
+        href: pageHref(params.page + 1),
       }),
     );
   }
@@ -246,14 +240,7 @@ async function renderArchiveListFeed(params: {
   return renderFeed({
     id: `${baseUrl(params.config)}${params.feedPath}`,
     title: listingTitle,
-    selfHref: `${baseUrl(params.config)}${params.feedPath}${qs({
-      q: params.q,
-      title: params.title,
-      page: params.page,
-      pageSize: params.pageSize,
-      sortby: params.sortby,
-      order: params.order,
-    })}`,
+    selfHref: `${baseUrl(params.config)}${pageHref(params.page)}`,
     subtitle: `Total ${recordsFiltered} archives. Page ${params.page}. Sorted by ${params.sortby} ${params.order}.`,
     entries,
   });
@@ -351,15 +338,12 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
     dir: TitleBrowseDir;
     bucket: string;
     needed: number;
-  }): Promise<{ items: ArchiveRecord[]; done: boolean }> => {
+  }): Promise<ArchiveRecord[]> => {
     const cache = getOrResetTitleCache(params.dir);
-    while ((cache.buckets[params.bucket]?.length ?? 0) < params.needed && !cache.done) {
+    while (cache.buckets[params.bucket].length < params.needed && !cache.done) {
       await fillOneTitleChunk(cache, params.dir);
     }
-    return {
-      items: cache.buckets[params.bucket] ?? [],
-      done: cache.done,
-    };
+    return cache.buckets[params.bucket];
   };
 
   const getFacetItems = async (namespace: FacetNamespace): Promise<FacetItem[]> => {
@@ -429,10 +413,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
         order: parsedList.data.order,
       });
 
-      return c.body(body, 200, {
-        "content-type": "application/atom+xml; charset=utf-8",
-        "cache-control": "no-store",
-      });
+      return atomResponse(c, body);
     }
 
     const body = renderFeed({
@@ -484,10 +465,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       ],
     });
 
-    return c.body(body, 200, {
-      "content-type": "application/atom+xml; charset=utf-8",
-      "cache-control": "no-store",
-    });
+    return atomResponse(c, body);
   });
 
   app.get("/list", async (c) => {
@@ -509,10 +487,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       includeHomeLink: true,
     });
 
-    return c.body(body, 200, {
-      "content-type": "application/atom+xml; charset=utf-8",
-      "cache-control": "no-store",
-    });
+    return atomResponse(c, body);
   });
 
   app.get("/titles", async (c) => {
@@ -556,23 +531,20 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
         subtitle: "Choose a letter section.",
         entries,
       });
-      return c.body(body, 200, {
-        "content-type": "application/atom+xml; charset=utf-8",
-        "cache-control": "no-store",
-      });
+      return atomResponse(c, body);
     }
 
     const page = parsed.data.page;
     const pageSize = parsed.data.pageSize;
     const start = (page - 1) * pageSize;
     const needed = start + pageSize + 1;
-    const { items, done } = await ensureTitleBucketItems({
+    const items = await ensureTitleBucketItems({
       dir,
       bucket: letter,
       needed,
     });
     const pageItems = items.slice(start, start + pageSize);
-    const hasNext = items.length > start + pageSize || !done;
+    const hasNext = items.length > start + pageSize;
 
     const entries: string[] = [
       renderNavigationEntry({
@@ -611,10 +583,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       entries,
     });
 
-    return c.body(body, 200, {
-      "content-type": "application/atom+xml; charset=utf-8",
-      "cache-control": "no-store",
-    });
+    return atomResponse(c, body);
   });
 
   app.get("/facets/:namespace", async (c) => {
@@ -667,16 +636,19 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
         entries,
       });
 
-      return c.body(body, 200, {
-        "content-type": "application/atom+xml; charset=utf-8",
-        "cache-control": "no-store",
-      });
+      return atomResponse(c, body);
     }
 
     const filtered = items.filter((item) => item.bucket === letter);
     const start = (parsed.data.page - 1) * parsed.data.pageSize;
     const pageItems = filtered.slice(start, start + parsed.data.pageSize);
     const hasNext = start + pageItems.length < filtered.length;
+    const pageHref = (page: number) =>
+      `/opds/facets/${namespace}${qs({
+        letter,
+        page,
+        pageSize: parsed.data.pageSize,
+      })}`;
 
     const entries: string[] = [
       renderNavigationEntry({
@@ -691,11 +663,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
         renderNavigationEntry({
           id: `${baseUrl(config)}/opds/facets/${namespace}#prev-${letter}-${parsed.data.page - 1}`,
           title: "Previous Page",
-          href: `/opds/facets/${namespace}${qs({
-            letter,
-            page: parsed.data.page - 1,
-            pageSize: parsed.data.pageSize,
-          })}`,
+          href: pageHref(parsed.data.page - 1),
         }),
       );
     }
@@ -704,11 +672,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
         renderNavigationEntry({
           id: `${baseUrl(config)}/opds/facets/${namespace}#next-${letter}-${parsed.data.page + 1}`,
           title: "Next Page",
-          href: `/opds/facets/${namespace}${qs({
-            letter,
-            page: parsed.data.page + 1,
-            pageSize: parsed.data.pageSize,
-          })}`,
+          href: pageHref(parsed.data.page + 1),
         }),
       );
     }
@@ -731,30 +695,19 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
     }
 
     const body = renderFeed({
-      id: `${baseUrl(config)}/opds/facets/${namespace}${qs({
-        letter,
-        page: parsed.data.page,
-        pageSize: parsed.data.pageSize,
-      })}`,
+      id: `${baseUrl(config)}${pageHref(parsed.data.page)}`,
       title: `${titleBase}: ${letter}`,
-      selfHref: `${baseUrl(config)}/opds/facets/${namespace}${qs({
-        letter,
-        page: parsed.data.page,
-        pageSize: parsed.data.pageSize,
-      })}`,
+      selfHref: `${baseUrl(config)}${pageHref(parsed.data.page)}`,
       subtitle: `${filtered.length} ${titleBase.toLowerCase()} in bucket ${letter}. Page ${parsed.data.page}.`,
       entries,
     });
 
-    return c.body(body, 200, {
-      "content-type": "application/atom+xml; charset=utf-8",
-      "cache-control": "no-store",
-    });
+    return atomResponse(c, body);
   });
 
-  const handleDownload = async (c: any) => {
+  app.get("/download/:id", async (c) => {
     disableRequestIdleTimeout(c);
-    const id = resolveDownloadArchiveId(c.req.path, c.req.param("id"));
+    const id = c.req.param("id");
     if (!id) return c.text("Missing archive id", 400);
 
     const artifact = await convertArchiveToXtc({
@@ -764,22 +717,12 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       settings: defaultConversionSettings,
     });
     try {
-      return await streamFileAsResponse({
-        filePath: artifact.filePath,
-        downloadName: artifact.downloadName,
-        contentType: "application/octet-stream",
-        onDone: () => {
-          void artifact.dispose();
-        },
-      });
+      return await streamFileAsResponse(artifact);
     } catch (error) {
       await artifact.dispose();
       throw error;
     }
-  };
-
-  app.get("/download/:id", handleDownload);
-  app.get("/download/:id.xtc", handleDownload);
+  });
 
   return app;
 }

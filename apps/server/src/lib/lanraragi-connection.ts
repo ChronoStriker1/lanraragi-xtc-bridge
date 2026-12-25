@@ -1,4 +1,5 @@
 import { LanraragiClient } from "./lanraragi-client";
+import { normalizeDeviceBaseUrl } from "./xteink-client";
 
 export type LanraragiSettingsPublic = {
   baseUrl: string;
@@ -17,21 +18,11 @@ export type LanraragiConnectionManager = {
   getVersion: () => number;
 };
 
-function normalizeLanraragiBaseUrl(input: string): string {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    throw new Error("LANraragi base URL is required.");
-  }
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-  const parsed = new URL(withScheme);
-  return `${parsed.protocol}//${parsed.host}`;
-}
-
 export function createLanraragiConnectionManager(input: {
   baseUrl: string;
   apiKey: string;
 }): LanraragiConnectionManager {
-  let baseUrl = normalizeLanraragiBaseUrl(input.baseUrl);
+  let baseUrl = normalizeDeviceBaseUrl(input.baseUrl, "LANraragi");
   let apiKey = input.apiKey || "";
   let client = new LanraragiClient(baseUrl, apiKey);
   let version = 0;
@@ -43,7 +34,7 @@ export function createLanraragiConnectionManager(input: {
       hasApiKey: apiKey.trim().length > 0,
     }),
     updateSettings: (next) => {
-      const nextBaseUrl = next.baseUrl !== undefined ? normalizeLanraragiBaseUrl(next.baseUrl) : baseUrl;
+      const nextBaseUrl = next.baseUrl !== undefined ? normalizeDeviceBaseUrl(next.baseUrl, "LANraragi") : baseUrl;
       const nextApiKey = next.apiKey !== undefined ? next.apiKey : apiKey;
       baseUrl = nextBaseUrl;
       apiKey = nextApiKey;

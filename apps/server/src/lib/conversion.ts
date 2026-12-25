@@ -1,9 +1,14 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import pLimit from "p-limit";
 import yazl from "yazl";
 import type { AppConfig } from "./config";
@@ -12,7 +17,8 @@ import { settingsToCbz2xtcArgs } from "./settings";
 import type { ConversionSettings } from "../types";
 import { logError, logInfo } from "./logger";
 
-const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif"]);
+const execFileAsync = promisify(execFile);
+const PYTHON_EXEC_MAX_BUFFER = 10 * 1024 * 1024;
 const PAGE_FETCH_RETRY_ATTEMPTS = 5;
 const PAGE_FETCH_RETRY_DELAY_MS = 500;
 const FRAME_POLL_INTERVAL_MS = 500;
@@ -30,10 +36,8 @@ export type ConversionProgressEvent =
   | { type: "stage"; stage: string; message: string }
   | { type: "pages_discovered"; total: number; pages: string[] }
   | { type: "page_done"; index: number; total: number; page: string }
-  | { type: "cbz_ready"; total: number }
   | { type: "cbz2xtc_frame"; framePath: string; frameLabel: string }
-  | { type: "cbz2xtc_summary"; summary: string }
-  | { type: "done"; fileSize: number; downloadName: string };
+  | { type: "cbz2xtc_summary"; summary: string };
 
 function sanitizeSegment(input: string): string {
   return input
@@ -132,10 +136,6 @@ export function shiftSettingsForPrependedCover(settings: ConversionSettings): vo
   settings.stop = shiftPageNumberForPrependedCover(settings.stop);
 }
 
-async function ensureFileExists(filePath: string): Promise<void> {
-  await access(filePath);
-}
-
 function isCbzLikeExtension(extension: string): boolean {
   const ext = extension.replace(/^\./, "").toLowerCase();
   return ext === "cbz" || ext === "zip";
@@ -145,23 +145,10 @@ async function writeResponseToFile(response: Response, filePath: string): Promis
   if (!response.body) {
     throw new Error("LANraragi response did not include a body stream.");
   }
-  const file = await open(filePath, "w");
-  const reader = response.body.getReader();
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      if (!chunk.value || chunk.value.length === 0) continue;
-      await file.write(chunk.value);
-    }
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // Ignore lock release issues from already-finalized streams.
-    }
-    await file.close();
-  }
+  await pipeline(
+    Readable.fromWeb(response.body as unknown as NodeWebReadableStream),
+    createWriteStream(filePath),
+  );
 }
 
 function looksLikeCoverOrNonArchive(contentType: string): boolean {
@@ -190,30 +177,6 @@ async function isZipArchive(filePath: string): Promise<boolean> {
   }
 }
 
-function extensionFromContentDisposition(contentDisposition: string): string | null {
-  const match = contentDisposition.match(/filename="?([^\";]+)"?/i);
-  if (!match) return null;
-  const ext = path.extname(match[1]).toLowerCase();
-  return IMAGE_EXTENSIONS.has(ext) ? ext : null;
-}
-
-function extensionFromPageReference(pageRef: string): string | null {
-  const pathMatch = pageRef.match(/[?&]path=([^&]+)/i);
-  if (pathMatch) {
-    try {
-      const decoded = decodeURIComponent(pathMatch[1]);
-      const ext = path.extname(decoded).toLowerCase();
-      if (IMAGE_EXTENSIONS.has(ext)) return ext;
-    } catch {
-      // Ignore malformed query encoding and continue with fallback parsing.
-    }
-  }
-
-  const plainPath = pageRef.split("?")[0] || "";
-  const ext = path.extname(plainPath).toLowerCase();
-  return IMAGE_EXTENSIONS.has(ext) ? ext : null;
-}
-
 function pageLabelFromReference(pageRef: string): string {
   const pathMatch = pageRef.match(/[?&]path=([^&]+)/i);
   if (pathMatch) {
@@ -228,28 +191,6 @@ function pageLabelFromReference(pageRef: string): string {
   if (!trimmed) return pageRef;
   const parts = trimmed.split("/");
   return parts[parts.length - 1] || trimmed;
-}
-
-function inferPageExtension(response: Response, pageRef: string): string {
-  const contentType = (response.headers.get("content-type") || "").toLowerCase();
-  if (contentType.includes("png")) return ".png";
-  if (contentType.includes("webp")) return ".webp";
-  if (contentType.includes("gif")) return ".gif";
-  if (contentType.includes("bmp")) return ".bmp";
-  if (contentType.includes("avif")) return ".avif";
-  if (contentType.includes("jpeg") || contentType.includes("jpg")) return ".jpg";
-
-  const fromDisposition = extensionFromContentDisposition(response.headers.get("content-disposition") || "");
-  if (fromDisposition) return fromDisposition;
-
-  const fromRef = extensionFromPageReference(pageRef);
-  if (fromRef) return fromRef;
-
-  return ".jpg";
-}
-
-async function sleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function downloadPageWithRetry(params: {
@@ -340,41 +281,26 @@ for src in sys.argv[1:]:
     print(dst)
 `;
 
-  return new Promise((resolve, reject) => {
-    const proc = spawn(params.pythonBin, ["-c", script, ...params.files], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(params.pythonBin, ["-c", script, ...params.files], {
+      maxBuffer: PYTHON_EXEC_MAX_BUFFER,
+    }));
+  } catch (error) {
+    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    throw new Error(
+      `Image normalization failed with exit code ${err.code ?? "unknown"}.\nSTDOUT:\n${String(err.stdout || "").slice(0, 500)}\nSTDERR:\n${String(err.stderr || err.message || "").slice(0, 500)}`,
+    );
+  }
 
-    let stdout = "";
-    let stderr = "";
-
-    proc.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-    proc.on("error", reject);
-    proc.on("close", (code) => {
-      if (code !== 0) {
-        reject(
-          new Error(
-            `Image normalization failed with exit code ${code}.\nSTDOUT:\n${stdout.slice(0, 500)}\nSTDERR:\n${stderr.slice(0, 500)}`,
-          ),
-        );
-        return;
-      }
-      const normalizedFiles = stdout
-        .split(/\r?\n/g)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-      if (!normalizedFiles.length) {
-        reject(new Error("Image normalization produced no output files."));
-        return;
-      }
-      resolve(normalizedFiles);
-    });
-  });
+  const normalizedFiles = stdout
+    .split(/\r?\n/g)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (!normalizedFiles.length) {
+    throw new Error("Image normalization produced no output files.");
+  }
+  return normalizedFiles;
 }
 
 async function rotateCoverForPortraitInLandscape(params: { filePath: string; pythonBin: string }): Promise<void> {
@@ -397,32 +323,16 @@ with Image.open(src) as im:
         rotated.save(src)
 `;
 
-  await new Promise<void>((resolve, reject) => {
-    const proc = spawn(params.pythonBin, ["-c", script, params.filePath], {
-      stdio: ["ignore", "pipe", "pipe"],
+  try {
+    await execFileAsync(params.pythonBin, ["-c", script, params.filePath], {
+      maxBuffer: PYTHON_EXEC_MAX_BUFFER,
     });
-
-    let stdout = "";
-    let stderr = "";
-    proc.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-    proc.on("error", reject);
-    proc.on("close", (code) => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-      reject(
-        new Error(
-          `Portrait cover rotation failed with exit code ${code}.\nSTDOUT:\n${stdout.slice(0, 500)}\nSTDERR:\n${stderr.slice(0, 500)}`,
-        ),
-      );
-    });
-  });
+  } catch (error) {
+    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    throw new Error(
+      `Portrait cover rotation failed with exit code ${err.code ?? "unknown"}.\nSTDOUT:\n${String(err.stdout || "").slice(0, 500)}\nSTDERR:\n${String(err.stderr || err.message || "").slice(0, 500)}`,
+    );
+  }
 }
 
 async function createCbzFromPages(params: {
@@ -453,9 +363,7 @@ async function createCbzFromPages(params: {
             archiveId: params.archiveId,
           }),
         );
-        const inferredExt = inferPageExtension(response, pageUrl);
-
-        const fileName = `${String(pageNumber).padStart(5, "0")}${inferredExt}`;
+        const fileName = `${String(pageNumber).padStart(5, "0")}.img`;
         const filePath = path.join(pageDir, fileName);
         await writeResponseToFile(response, filePath);
         params.onProgress?.({
@@ -491,10 +399,6 @@ async function createCbzFromPages(params: {
       .on("close", resolve);
 
     for (const filePath of downloadedFiles) {
-      const ext = path.extname(filePath).toLowerCase();
-      if (!IMAGE_EXTENSIONS.has(ext)) {
-        continue;
-      }
       zip.addFile(filePath, path.basename(filePath));
       archivedPageCount += 1;
     }
@@ -507,10 +411,6 @@ async function createCbzFromPages(params: {
   }
 
   logInfo(`built cbz from pages path=${params.archivePath} pages=${archivedPageCount}`);
-  params.onProgress?.({
-    type: "cbz_ready",
-    total: archivedPageCount,
-  });
 }
 
 function summarizeCbz2xtcOutput(stdout: string, stderr: string): string {
@@ -732,9 +632,9 @@ export async function convertArchiveToXtc(params: {
   settings: ConversionSettings;
   onProgress?: (event: ConversionProgressEvent) => void;
 }): Promise<ConversionArtifact> {
-  await ensureFileExists(params.config.CBZ2XTC_PATH);
+  await access(params.config.CBZ2XTC_PATH);
   if (params.config.PNG2XTC_PATH) {
-    await ensureFileExists(params.config.PNG2XTC_PATH);
+    await access(params.config.PNG2XTC_PATH);
   }
 
   const workspace = existsSync(params.config.tempRootAbsolute)
@@ -780,23 +680,38 @@ export async function convertArchiveToXtc(params: {
     const archiveInputName = `${baseName}.cbz`;
     const archiveInputPath = path.join(jobDir, archiveInputName);
     let cachedPages: string[] | null = null;
-    let landscapeCoverPrepApplied = false;
     const prependPortraitCoverForLandscape = resolvedSettings.orientation === "landscape";
+
+    const getPages = () =>
+      getArchivePagesRobust({
+        lrr: params.lrr,
+        archiveId: params.archiveId,
+        expectedPageCount: metadata.pagecount,
+      });
+
+    const buildCbz = (pages: string[]) =>
+      createCbzFromPages({
+        pages,
+        lrr: params.lrr,
+        archivePath: archiveInputPath,
+        archiveId: params.archiveId,
+        concurrency: params.config.PAGE_FETCH_CONCURRENCY,
+        pythonBin: params.config.PYTHON_BIN,
+        prependPortraitCoverForLandscape,
+        onProgress: params.onProgress,
+      });
 
     const preparePagesForBuild = (pages: string[]): string[] => {
       if (resolvedSettings.orientation !== "landscape" || pages.length === 0) {
         return pages;
       }
 
-      if (!landscapeCoverPrepApplied) {
-        shiftSettingsForPrependedCover(resolvedSettings);
-        landscapeCoverPrepApplied = true;
-        params.onProgress?.({
-          type: "stage",
-          stage: "cover-prep",
-          message: "Preparing portrait cover before landscape conversion",
-        });
-      }
+      shiftSettingsForPrependedCover(resolvedSettings);
+      params.onProgress?.({
+        type: "stage",
+        stage: "cover-prep",
+        message: "Preparing portrait cover before landscape conversion",
+      });
 
       return [pages[0], ...pages];
     };
@@ -804,11 +719,7 @@ export async function convertArchiveToXtc(params: {
     if (resolvedSettings.splitMode === "nosplit") {
       let pageCount = metadata.pagecount || 0;
       if (pageCount <= 0) {
-        cachedPages = await getArchivePagesRobust({
-          lrr: params.lrr,
-          archiveId: params.archiveId,
-          expectedPageCount: metadata.pagecount,
-        });
+        cachedPages = await getPages();
         pageCount = cachedPages.length;
       }
 
@@ -825,11 +736,7 @@ export async function convertArchiveToXtc(params: {
         stage: "fetching-pages",
         message: "Retrieving page list from LANraragi cache",
       });
-      cachedPages = await getArchivePagesRobust({
-        lrr: params.lrr,
-        archiveId: params.archiveId,
-        expectedPageCount: metadata.pagecount,
-      });
+      cachedPages = await getPages();
       const pagesForBuild = preparePagesForBuild(cachedPages);
       params.onProgress?.({
         type: "pages_discovered",
@@ -844,16 +751,7 @@ export async function convertArchiveToXtc(params: {
           stage: "building-input",
           message: `Downloading ${pagesForBuild.length} pages and building conversion archive`,
         });
-        await createCbzFromPages({
-          pages: pagesForBuild,
-          lrr: params.lrr,
-          archivePath: archiveInputPath,
-          archiveId: params.archiveId,
-          concurrency: params.config.PAGE_FETCH_CONCURRENCY,
-          pythonBin: params.config.PYTHON_BIN,
-          prependPortraitCoverForLandscape,
-          onProgress: params.onProgress,
-        });
+        await buildCbz(pagesForBuild);
       } else {
         logInfo(`page extraction returned <=1 page for id=${params.archiveId}; trying archive download fallback`);
       }
@@ -865,31 +763,14 @@ export async function convertArchiveToXtc(params: {
       logInfo(`archive download id=${params.archiveId} content-type=${contentType || "unknown"}`);
 
       if (looksLikeCoverOrNonArchive(contentType)) {
-        cachedPages =
-          cachedPages ??
-          (await getArchivePagesRobust({
-            lrr: params.lrr,
-            archiveId: params.archiveId,
-            expectedPageCount: metadata.pagecount,
-          }));
+        cachedPages = cachedPages ?? (await getPages());
         logInfo(
           `archive download looked non-archive, falling back to pages id=${params.archiveId} pages=${cachedPages.length}`,
         );
         if (!cachedPages.length) {
           throw new Error("Archive download did not return an archive and no pages were found.");
         }
-        const pagesForBuild = preparePagesForBuild(cachedPages);
-
-        await createCbzFromPages({
-          pages: pagesForBuild,
-          lrr: params.lrr,
-          archivePath: archiveInputPath,
-          archiveId: params.archiveId,
-          concurrency: params.config.PAGE_FETCH_CONCURRENCY,
-          pythonBin: params.config.PYTHON_BIN,
-          prependPortraitCoverForLandscape,
-          onProgress: params.onProgress,
-        });
+        await buildCbz(preparePagesForBuild(cachedPages));
       } else {
         params.onProgress?.({
           type: "stage",
@@ -901,53 +782,20 @@ export async function convertArchiveToXtc(params: {
         if (!looksLikeZip) {
           logError(`archive download was not zip-like id=${params.archiveId}; falling back to page extraction`);
           await rm(archiveInputPath, { force: true });
-          cachedPages =
-            cachedPages ??
-            (await getArchivePagesRobust({
-              lrr: params.lrr,
-              archiveId: params.archiveId,
-              expectedPageCount: metadata.pagecount,
-            }));
+          cachedPages = cachedPages ?? (await getPages());
           if (!cachedPages.length) {
             throw new Error("Archive payload was not a zip archive and no pages were found.");
           }
-          const pagesForBuild = preparePagesForBuild(cachedPages);
-          await createCbzFromPages({
-            pages: pagesForBuild,
-            lrr: params.lrr,
-            archivePath: archiveInputPath,
-            archiveId: params.archiveId,
-            concurrency: params.config.PAGE_FETCH_CONCURRENCY,
-            pythonBin: params.config.PYTHON_BIN,
-            prependPortraitCoverForLandscape,
-            onProgress: params.onProgress,
-          });
+          await buildCbz(preparePagesForBuild(cachedPages));
         }
       }
     } else if (!existsSync(archiveInputPath)) {
-      const pages =
-        cachedPages ??
-        (await getArchivePagesRobust({
-          lrr: params.lrr,
-          archiveId: params.archiveId,
-          expectedPageCount: metadata.pagecount,
-        }));
+      const pages = cachedPages ?? (await getPages());
       logInfo(`non-cbz fallback id=${params.archiveId} pages=${pages.length}`);
       if (!pages.length) {
         throw new Error("Archive has no readable pages. Cannot build conversion input.");
       }
-      const pagesForBuild = preparePagesForBuild(pages);
-
-      await createCbzFromPages({
-        pages: pagesForBuild,
-        lrr: params.lrr,
-        archivePath: archiveInputPath,
-        archiveId: params.archiveId,
-        concurrency: params.config.PAGE_FETCH_CONCURRENCY,
-        pythonBin: params.config.PYTHON_BIN,
-        prependPortraitCoverForLandscape,
-        onProgress: params.onProgress,
-      });
+      await buildCbz(preparePagesForBuild(pages));
     }
 
     params.onProgress?.({
@@ -971,21 +819,13 @@ export async function convertArchiveToXtc(params: {
     }
 
     const outputPath = path.join(jobDir, "xtc_output", `${baseName}.xtc`);
-    await ensureFileExists(outputPath);
+    await access(outputPath);
 
-    await mkdir(path.join(jobDir, "deliver"), { recursive: true });
-    const deliverPath = path.join(jobDir, "deliver", `${baseName}.xtc`);
-    await rename(outputPath, deliverPath);
-    const outputInfo = await stat(deliverPath);
-    logInfo(`convert done id=${params.archiveId} output=${deliverPath} size=${outputInfo.size}`);
-    params.onProgress?.({
-      type: "done",
-      fileSize: outputInfo.size,
-      downloadName,
-    });
+    const outputInfo = await stat(outputPath);
+    logInfo(`convert done id=${params.archiveId} output=${outputPath} size=${outputInfo.size}`);
 
     return {
-      filePath: deliverPath,
+      filePath: outputPath,
       downloadName,
       fileSize: outputInfo.size,
       dispose: cleanup,

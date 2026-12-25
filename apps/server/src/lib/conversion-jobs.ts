@@ -1,37 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
 import type { AppConfig } from "./config";
 import { convertArchiveToXtc, type ConversionArtifact, type ConversionProgressEvent } from "./conversion";
 import { LanraragiClient } from "./lanraragi-client";
-import type { ConversionSettings } from "../types";
+import type { ConversionJobSnapshot, ConversionSettings } from "../types";
 import { logError } from "./logger";
 
-type JobStatus = "queued" | "running" | "completed" | "failed";
-
-type JobPage = {
-  label: string;
-  done: boolean;
-};
-
-export type ConversionJobSnapshot = {
-  jobId: string;
-  archiveId: string;
-  status: JobStatus;
-  stage: string;
-  message: string;
-  progress: number;
-  totalPages: number;
-  completedPages: number;
-  pages: JobPage[];
-  currentPagePath: string | null;
-  currentConvertedFrameLabel: string | null;
-  convertedFrameVersion: number;
-  error: string | null;
-  downloadName: string | null;
-  fileSize: number | null;
-  createdAt: string;
-  updatedAt: string;
-};
+export type { ConversionJobSnapshot };
 
 type ConversionJobRecord = {
   snapshot: ConversionJobSnapshot;
@@ -78,19 +52,11 @@ function updateProgress(snapshot: ConversionJobSnapshot): void {
   }
 }
 
-function scheduleCleanup(jobId: string): void {
-  const record = jobs.get(jobId);
-  if (!record) return;
-
-  if (record.cleanupTimer) {
-    clearTimeout(record.cleanupTimer);
-  }
-
+function scheduleCleanup(record: ConversionJobRecord): void {
+  const { jobId } = record.snapshot;
   record.cleanupTimer = setTimeout(async () => {
-    const stale = jobs.get(jobId);
-    if (!stale) return;
     try {
-      await stale.artifact?.dispose();
+      await record.artifact?.dispose();
     } catch (error) {
       logError(`job cleanup failed jobId=${jobId} ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -123,8 +89,6 @@ function applyProgressEvent(record: ConversionJobRecord, event: ConversionProgre
       };
     }
     snapshot.message = `Downloaded page ${event.index}/${event.total}`;
-  } else if (event.type === "cbz_ready") {
-    snapshot.message = `Built conversion archive with ${event.total} pages`;
   } else if (event.type === "cbz2xtc_frame") {
     record.currentConvertedFramePath = event.framePath;
     snapshot.currentConvertedFrameLabel = event.frameLabel;
@@ -132,13 +96,6 @@ function applyProgressEvent(record: ConversionJobRecord, event: ConversionProgre
     snapshot.message = `Converting frame ${event.frameLabel}`;
   } else if (event.type === "cbz2xtc_summary") {
     snapshot.message = event.summary;
-  } else if (event.type === "done") {
-    snapshot.status = "completed";
-    snapshot.stage = "completed";
-    snapshot.message = `Conversion complete (${event.fileSize} bytes)`;
-    snapshot.progress = 1;
-    snapshot.downloadName = event.downloadName;
-    snapshot.fileSize = event.fileSize;
   }
   updateProgress(snapshot);
 }
@@ -170,18 +127,16 @@ export function startConversionJob(params: {
     updatedAt: nowIso(),
   };
 
-  jobs.set(jobId, {
+  const record: ConversionJobRecord = {
     snapshot,
     artifact: null,
     cleanupTimer: null,
     currentConvertedFramePath: null,
     completedPageIndices: new Set<number>(),
-  });
+  };
+  jobs.set(jobId, record);
 
   void (async () => {
-    const record = jobs.get(jobId);
-    if (!record) return;
-
     record.snapshot.status = "running";
     record.snapshot.stage = "starting";
     record.snapshot.message = "Starting conversion";
@@ -195,35 +150,26 @@ export function startConversionJob(params: {
         archiveId: params.archiveId,
         settings: params.settings,
         onProgress: (event) => {
-          const current = jobs.get(jobId);
-          if (!current) return;
-          applyProgressEvent(current, event);
+          applyProgressEvent(record, event);
         },
       });
 
-      const current = jobs.get(jobId);
-      if (!current) {
-        await artifact.dispose();
-        return;
-      }
-      current.artifact = artifact;
-      current.snapshot.status = "completed";
-      current.snapshot.stage = "completed";
-      current.snapshot.message = "Conversion complete, ready to download";
-      current.snapshot.progress = 1;
-      current.snapshot.downloadName = artifact.downloadName;
-      current.snapshot.fileSize = artifact.fileSize;
-      current.snapshot.updatedAt = nowIso();
-      scheduleCleanup(jobId);
+      record.artifact = artifact;
+      record.snapshot.status = "completed";
+      record.snapshot.stage = "completed";
+      record.snapshot.message = "Conversion complete, ready to download";
+      record.snapshot.progress = 1;
+      record.snapshot.downloadName = artifact.downloadName;
+      record.snapshot.fileSize = artifact.fileSize;
+      record.snapshot.updatedAt = nowIso();
+      scheduleCleanup(record);
     } catch (error) {
-      const current = jobs.get(jobId);
-      if (!current) return;
-      current.snapshot.status = "failed";
-      current.snapshot.stage = "failed";
-      current.snapshot.error = error instanceof Error ? error.message : String(error);
-      current.snapshot.message = current.snapshot.error;
-      current.snapshot.updatedAt = nowIso();
-      scheduleCleanup(jobId);
+      record.snapshot.status = "failed";
+      record.snapshot.stage = "failed";
+      record.snapshot.error = error instanceof Error ? error.message : String(error);
+      record.snapshot.message = record.snapshot.error;
+      record.snapshot.updatedAt = nowIso();
+      scheduleCleanup(record);
     }
   })();
 
@@ -235,20 +181,8 @@ export function getConversionJob(jobId: string): ConversionJobSnapshot | null {
   return record ? record.snapshot : null;
 }
 
-export async function getConversionJobFrame(jobId: string): Promise<{ filePath: string; mtimeMs: number } | null> {
-  const record = jobs.get(jobId);
-  const framePath = record?.currentConvertedFramePath;
-  if (!framePath) return null;
-
-  try {
-    const file = await stat(framePath);
-    return {
-      filePath: framePath,
-      mtimeMs: file.mtimeMs,
-    };
-  } catch {
-    return null;
-  }
+export function getConversionJobFrame(jobId: string): string | null {
+  return jobs.get(jobId)?.currentConvertedFramePath ?? null;
 }
 
 export type ClaimedJobArtifact = {
@@ -279,7 +213,7 @@ export function claimJobArtifact(jobId: string): ClaimedJobArtifact | null {
       restored = true;
       record.artifact = artifact;
       jobs.set(jobId, record);
-      scheduleCleanup(jobId);
+      scheduleCleanup(record);
     },
   };
 }

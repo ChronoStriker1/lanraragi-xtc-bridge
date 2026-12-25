@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
+import type { ConversionArtifact } from "./conversion";
 
 export function disableRequestIdleTimeout(c: Context): void {
   const server = c.env as { timeout?: (req: Request, seconds: number) => void } | undefined;
@@ -34,31 +35,24 @@ export function formatContentDisposition(downloadName: string): string {
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 }
 
-export async function streamFileAsResponse(params: {
-  filePath: string;
-  downloadName: string;
-  contentType?: string;
-  onDone?: () => void;
-}): Promise<Response> {
-  const fileInfo = await stat(params.filePath);
+export async function streamFileAsResponse(artifact: ConversionArtifact): Promise<Response> {
+  const fileInfo = await stat(artifact.filePath);
   const headers = {
-    "content-type": params.contentType ?? "application/octet-stream",
+    "content-type": "application/octet-stream",
     "content-length": String(fileInfo.size),
-    "content-disposition": formatContentDisposition(params.downloadName),
+    "content-disposition": formatContentDisposition(artifact.downloadName),
     "cache-control": "no-store",
   };
-  const stream = createReadStream(params.filePath);
+  const stream = createReadStream(artifact.filePath);
   let responseReady = false;
-  if (params.onDone) {
-    let done = false;
-    const finish = () => {
-      if (!responseReady || done) return;
-      done = true;
-      params.onDone?.();
-    };
-    stream.on("close", finish);
-    stream.on("error", finish);
-  }
+  let done = false;
+  const finish = () => {
+    if (!responseReady || done) return;
+    done = true;
+    void artifact.dispose();
+  };
+  stream.on("close", finish);
+  stream.on("error", finish);
 
   try {
     const response = new Response(stream as unknown as BodyInit, { headers });

@@ -2,22 +2,18 @@ import { readFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
+import type { XteinkFileEntry } from "../types";
+
+export type { XteinkFileEntry };
 
 type QueryValue = string | number | boolean | undefined | null;
 const DEVICE_REQUEST_TIMEOUT_MS = 20_000;
 const DEVICE_UPLOAD_TIMEOUT_MS = 600_000;
 
-export type XteinkFileEntry = {
-  name: string;
-  size: number;
-  isDirectory: boolean;
-  isEpub: boolean;
-};
-
-export function normalizeDeviceBaseUrl(input: string): string {
+export function normalizeDeviceBaseUrl(input: string, label = "Device"): string {
   const trimmed = input.trim();
   if (!trimmed) {
-    throw new Error("Device base URL is required.");
+    throw new Error(`${label} base URL is required.`);
   }
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
   const url = new URL(withScheme);
@@ -200,10 +196,10 @@ export class XteinkClient {
     });
   }
 
-  async deletePath(rawPath: string, type: "file" | "folder" = "file"): Promise<void> {
+  async deletePath(rawPath: string): Promise<void> {
     const multipart = this.buildMultipart([
       { name: "path", value: normalizeDevicePath(rawPath) },
-      { name: "type", value: type },
+      { name: "type", value: "file" },
     ]);
 
     const response = await this.request({
@@ -237,7 +233,7 @@ export class XteinkClient {
 
     const filePath = joinDevicePath(params.targetPath, params.fileName);
     try {
-      await this.deletePath(filePath, "file");
+      await this.deletePath(filePath);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Unknown device delete error";
       throw new Error(
