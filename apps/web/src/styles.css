@@ -184,13 +184,6 @@ body {
   cursor: pointer;
 }
 
-.settings-pane.collapsed .settings-toggle-btn {
-  width: 2.5rem;
-  height: 2.2rem;
-  min-height: 0;
-  justify-self: center;
-}
-
 .settings-toggle-icon {
   font-size: 1.15rem;
 }
@@ -341,16 +334,6 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
-}
-
-.section-toggle-btn {
-  font-family: "IBM Plex Mono", monospace;
-  border: 1px solid var(--ghost-border);
-  border-radius: 8px;
-  background: var(--ghost-bg);
-  color: var(--ghost-text);
-  padding: 0.25rem 0.5rem;
-  cursor: pointer;
 }
 
 .library-pane {
@@ -942,10 +925,6 @@ body {
   .settings-pane {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-  }
-
-  .settings-pane.collapsed .settings-toggle-btn {
-    min-height: 0;
   }
 
   .toolbar {
