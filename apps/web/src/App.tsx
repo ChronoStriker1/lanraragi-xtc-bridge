@@ -31,7 +31,6 @@ const SORT_OPTIONS = [
 
 const SETTINGS_STORAGE_KEY = "xtc_conversion_settings_v1";
 const SORT_STORAGE_KEY = "xtc_sort_options_v1";
-const DEVICE_STORAGE_KEY = "xtc_device_settings_v1";
 const PANEL_STORAGE_KEY = "xtc_settings_panel_collapsed_v1";
 const SERVICE_PANEL_STORAGE_KEY = "xtc_service_panel_collapsed_v1";
 const DEVICE_PANEL_STORAGE_KEY = "xtc_device_panel_collapsed_v1";
@@ -513,24 +512,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const raw = localStorage.getItem(DEVICE_STORAGE_KEY);
-    let hadLocalFallback = false;
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as { baseUrl?: string; path?: string };
-        if (parsed.baseUrl) {
-          setDeviceBaseUrl(parsed.baseUrl);
-          hadLocalFallback = true;
-        }
-        if (parsed.path) {
-          setDeviceTargetPath(normalizeDevicePath(parsed.path));
-          hadLocalFallback = true;
-        }
-      } catch {
-        // Ignore malformed local settings and continue with server defaults.
-      }
-    }
-
     let cancelled = false;
     const run = async () => {
       try {
@@ -539,10 +520,8 @@ export default function App() {
         setDeviceBaseUrl(defaults.baseUrl);
         setDeviceTargetPath(normalizeDevicePath(defaults.path));
       } catch {
-        // Keep fallback local values when defaults endpoint is not reachable.
-        if (!hadLocalFallback) {
-          setDeviceError("Could not load saved device defaults. Enter device address and save.");
-        }
+        if (cancelled) return;
+        setDeviceError("Could not load saved device defaults. Enter device address and save.");
       }
     };
 
@@ -585,16 +564,6 @@ export default function App() {
     if (!settings) return;
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
   }, [settings]);
-
-  useEffect(() => {
-    localStorage.setItem(
-      DEVICE_STORAGE_KEY,
-      JSON.stringify({
-        baseUrl: deviceBaseUrl,
-        path: normalizeDevicePath(deviceTargetPath),
-      }),
-    );
-  }, [deviceBaseUrl, deviceTargetPath]);
 
   useEffect(() => {
     if (!archives.length) return;
