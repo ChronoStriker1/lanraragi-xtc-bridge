@@ -225,7 +225,7 @@ function namespaceValues(tags: string[], namespace: string): string[] {
 function buildArchiveFilter(baseFilter: string, facet: FacetSelection | null): string {
   const trimmed = baseFilter.trim();
   if (!facet) return trimmed;
-  const facetFilter = `${facet.namespace}:${facet.name}`;
+  const facetFilter = `${facet.namespace}:${facet.name}$`;
   return trimmed ? `${facetFilter},${trimmed}` : facetFilter;
 }
 

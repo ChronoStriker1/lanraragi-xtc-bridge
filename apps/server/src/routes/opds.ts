@@ -667,7 +667,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
           id: `${baseUrl(config)}/opds/facets/${namespace}/${encodeURIComponent(facet.name)}`,
           title: `${facet.name} (${facet.count})`,
           href: `/opds/list${qs({
-            q: `${namespace}:${facet.name}`,
+            q: `${namespace}:${facet.name}$`,
             title: `${titleBase.slice(0, -1)}: ${facet.name}`,
             page: 1,
             pageSize: 30,
