@@ -401,8 +401,14 @@ export default function App() {
     action: "downloaded" | "uploaded";
     target?: string;
   } | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [cropThumbs, setCropThumbs] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("xtc_show_advanced") === "true";
+  });
+  const [cropThumbs, setCropThumbs] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("cropthumbs") === "true";
+  });
   const [conversionJob, setConversionJob] = useState<ConversionJob | null>(null);
   const [selectedArchives, setSelectedArchives] = useState<Record<string, ArchiveRecord>>({});
   const [batchState, setBatchState] = useState<{
@@ -565,13 +571,6 @@ export default function App() {
 
     return items.sort((a, b) => a.order - b.order);
   }, [batchArchiveOrder, batchRows]);
-
-  useEffect(() => {
-    const advanced = localStorage.getItem("xtc_show_advanced");
-    const crop = localStorage.getItem("cropthumbs");
-    setShowAdvanced(advanced === "true");
-    setCropThumbs(crop === "true");
-  }, []);
 
   useEffect(() => {
     localStorage.setItem("xtc_show_advanced", showAdvanced ? "true" : "false");
