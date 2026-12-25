@@ -38,6 +38,7 @@ type ConversionJobRecord = {
   artifact: ConversionArtifact | null;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
   currentConvertedFramePath: string | null;
+  completedPageIndices: Set<number>;
 };
 
 const JOB_TTL_MS = 15 * 60 * 1000;
@@ -107,11 +108,13 @@ function applyProgressEvent(record: ConversionJobRecord, event: ConversionProgre
   } else if (event.type === "pages_discovered") {
     snapshot.totalPages = event.total;
     snapshot.completedPages = 0;
+    record.completedPageIndices.clear();
     snapshot.pages = event.pages.map((label) => ({ label, done: false }));
     snapshot.message = `Found ${event.total} pages`;
   } else if (event.type === "page_done") {
     snapshot.totalPages = event.total;
-    snapshot.completedPages = Math.max(snapshot.completedPages, event.index);
+    record.completedPageIndices.add(event.index);
+    snapshot.completedPages = record.completedPageIndices.size;
     snapshot.currentPagePath = event.page;
     if (snapshot.pages.length >= event.index) {
       snapshot.pages[event.index - 1] = {
@@ -172,6 +175,7 @@ export function startConversionJob(params: {
     artifact: null,
     cleanupTimer: null,
     currentConvertedFramePath: null,
+    completedPageIndices: new Set<number>(),
   });
 
   void (async () => {
