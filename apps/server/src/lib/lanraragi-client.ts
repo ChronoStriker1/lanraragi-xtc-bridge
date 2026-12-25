@@ -22,9 +22,6 @@ export class LanraragiClient {
         url.searchParams.set(key, String(value));
       }
     }
-    if (this.apiKey) {
-      url.searchParams.set("key", this.apiKey);
-    }
     return url.toString();
   }
 
@@ -107,10 +104,6 @@ export class LanraragiClient {
     const url = pagePathOrUrl.startsWith("http")
       ? new URL(pagePathOrUrl)
       : new URL(pagePathOrUrl, this.baseUrl);
-
-    if (this.apiKey && !url.searchParams.get("key")) {
-      url.searchParams.set("key", this.apiKey);
-    }
 
     return this.request(url, "Page fetch failed", 120);
   }
