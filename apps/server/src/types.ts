@@ -64,8 +64,6 @@ export type ConversionJobSnapshot = {
   convertedFrameVersion: number;
   error: string | null;
   downloadName: string | null;
-  fileSize: number | null;
-  createdAt: string;
   updatedAt: string;
 };
 

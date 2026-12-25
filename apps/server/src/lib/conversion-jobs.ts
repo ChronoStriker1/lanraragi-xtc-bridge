@@ -114,8 +114,6 @@ export function startConversionJob(params: {
     convertedFrameVersion: 0,
     error: null,
     downloadName: null,
-    fileSize: null,
-    createdAt: nowIso(),
     updatedAt: nowIso(),
   };
 
@@ -152,7 +150,6 @@ export function startConversionJob(params: {
       record.snapshot.message = "Conversion complete, ready to download";
       record.snapshot.progress = 1;
       record.snapshot.downloadName = artifact.downloadName;
-      record.snapshot.fileSize = artifact.fileSize;
       record.snapshot.updatedAt = nowIso();
       scheduleCleanup(record);
     } catch (error) {
