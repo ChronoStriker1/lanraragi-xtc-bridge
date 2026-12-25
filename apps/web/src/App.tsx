@@ -391,6 +391,8 @@ export default function App() {
   const [order, setOrder] = useState<"asc" | "desc">(initialSortRef.current.order);
   const [loading, setLoading] = useState(false);
   const [loadingSettings, setLoadingSettings] = useState(true);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsReloadToken, setSettingsReloadToken] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
   const singleActionInFlightRef = useRef(false);
@@ -700,10 +702,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const run = async () => {
       setLoadingSettings(true);
+      setSettingsError(null);
       try {
         const defaults = await fetchDefaults();
+        if (cancelled) return;
         const stored = loadStoredSettings();
         setDefaultSettings(defaults);
         setSettings({
@@ -711,13 +716,19 @@ export default function App() {
           ...(stored ?? {}),
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not load defaults");
+        if (cancelled) return;
+        setSettingsError(err instanceof Error ? err.message : "Could not load defaults");
       } finally {
-        setLoadingSettings(false);
+        if (!cancelled) {
+          setLoadingSettings(false);
+        }
       }
     };
     void run();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsReloadToken]);
 
   useEffect(() => {
     if (!settings) return;
@@ -1548,8 +1559,21 @@ export default function App() {
     ? Object.values(batchUploads).filter((state) => state.phase === "queued" || state.phase === "uploading").length
     : 0;
 
-  if (loadingSettings || !settings || !defaultSettings) {
+  if (loadingSettings) {
     return <div className="center-screen">Loading configuration...</div>;
+  }
+
+  if (!settings || !defaultSettings) {
+    return (
+      <div className="center-screen">
+        <div>
+          <p className="error">{settingsError || "Could not load defaults"}</p>
+          <button type="button" onClick={() => setSettingsReloadToken((current) => current + 1)}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
