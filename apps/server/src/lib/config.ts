@@ -13,6 +13,7 @@ const envSchema = z.object({
   PYTHON_BIN: z.string().default("python3"),
   TEMP_ROOT: z.string().default(".tmp"),
   PAGE_FETCH_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(6),
+  GLOBAL_PAGE_FETCH_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(8),
   USE_LRR_PAGE_EXTRACTION: z
     .string()
     .optional()

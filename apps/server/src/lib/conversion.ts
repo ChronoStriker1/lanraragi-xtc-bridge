@@ -25,12 +25,16 @@ const FRAME_POLL_INTERVAL_MS = 500;
 const FRAME_MIN_AGE_MS = 350;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PNG_IEND_CHUNK = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-const GLOBAL_PAGE_FETCH_CONCURRENCY = (() => {
-  const raw = Number(process.env.GLOBAL_PAGE_FETCH_CONCURRENCY || "8");
-  if (!Number.isFinite(raw) || raw < 1) return 8;
-  return Math.min(16, Math.floor(raw));
-})();
-const globalPageFetchLimit = pLimit(GLOBAL_PAGE_FETCH_CONCURRENCY);
+const globalPageFetchLimits = new Map<number, ReturnType<typeof pLimit>>();
+
+function getGlobalPageFetchLimit(concurrency: number): ReturnType<typeof pLimit> {
+  let limit = globalPageFetchLimits.get(concurrency);
+  if (!limit) {
+    limit = pLimit(concurrency);
+    globalPageFetchLimits.set(concurrency, limit);
+  }
+  return limit;
+}
 
 export type ConversionProgressEvent =
   | { type: "stage"; stage: string; message: string }
@@ -341,6 +345,7 @@ async function createCbzFromPages(params: {
   archivePath: string;
   archiveId: string;
   concurrency: number;
+  globalConcurrency: number;
   pythonBin: string;
   prependPortraitCoverForLandscape?: boolean;
   onProgress?: (event: ConversionProgressEvent) => void;
@@ -349,12 +354,13 @@ async function createCbzFromPages(params: {
   await mkdir(pageDir, { recursive: true });
 
   const limit = pLimit(params.concurrency);
+  const globalLimit = getGlobalPageFetchLimit(params.globalConcurrency);
 
   const downloadedFilesRaw = await Promise.all(
     params.pages.map((pageUrl, index) =>
       limit(async () => {
         const pageNumber = index + 1;
-        const response = await globalPageFetchLimit(() =>
+        const response = await globalLimit(() =>
           downloadPageWithRetry({
             lrr: params.lrr,
             pageUrl,
@@ -696,6 +702,7 @@ export async function convertArchiveToXtc(params: {
         archivePath: archiveInputPath,
         archiveId: params.archiveId,
         concurrency: params.config.PAGE_FETCH_CONCURRENCY,
+        globalConcurrency: params.config.GLOBAL_PAGE_FETCH_CONCURRENCY,
         pythonBin: params.config.PYTHON_BIN,
         prependPortraitCoverForLandscape,
         onProgress: params.onProgress,
