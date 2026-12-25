@@ -292,15 +292,20 @@ function loadStoredThemeMode(): ThemeMode {
   return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
 }
 
-function isRetryablePollError(error: unknown): boolean {
+export function isRetryablePollError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message || "";
+  const statusMatch = message.match(/\((\d{3})\)/);
+  if (statusMatch) {
+    const status = Number(statusMatch[1]);
+    return status === 500 || status === 502 || status === 503 || status === 504;
+  }
   return (
-    message.includes("(500)") ||
-    message.includes("(502)") ||
-    message.includes("(503)") ||
-    message.includes("(504)") ||
-    message.includes("Failed to fetch")
+    error instanceof TypeError ||
+    message === "Failed to fetch" ||
+    message.includes("Load failed") ||
+    message.includes("NetworkError") ||
+    message.includes("fetch failed")
   );
 }
 
