@@ -34,7 +34,7 @@ const globalPageFetchLimit = pLimit(GLOBAL_PAGE_FETCH_CONCURRENCY);
 
 export type ConversionProgressEvent =
   | { type: "stage"; stage: string; message: string }
-  | { type: "pages_discovered"; total: number; pages: string[] }
+  | { type: "pages_discovered"; total: number }
   | { type: "page_done"; index: number; total: number; page: string }
   | { type: "cbz2xtc_frame"; framePath: string; frameLabel: string }
   | { type: "cbz2xtc_summary"; summary: string };
@@ -741,7 +741,6 @@ export async function convertArchiveToXtc(params: {
       params.onProgress?.({
         type: "pages_discovered",
         total: pagesForBuild.length,
-        pages: pagesForBuild.map(pageLabelFromReference),
       });
       logInfo(`page extraction enabled id=${params.archiveId} pages=${cachedPages.length}`);
 

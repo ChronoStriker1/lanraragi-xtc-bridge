@@ -75,19 +75,12 @@ function applyProgressEvent(record: ConversionJobRecord, event: ConversionProgre
     snapshot.totalPages = event.total;
     snapshot.completedPages = 0;
     record.completedPageIndices.clear();
-    snapshot.pages = event.pages.map((label) => ({ label, done: false }));
     snapshot.message = `Found ${event.total} pages`;
   } else if (event.type === "page_done") {
     snapshot.totalPages = event.total;
     record.completedPageIndices.add(event.index);
     snapshot.completedPages = record.completedPageIndices.size;
     snapshot.currentPagePath = event.page;
-    if (snapshot.pages.length >= event.index) {
-      snapshot.pages[event.index - 1] = {
-        label: snapshot.pages[event.index - 1]?.label || event.page,
-        done: true,
-      };
-    }
     snapshot.message = `Downloaded page ${event.index}/${event.total}`;
   } else if (event.type === "cbz2xtc_frame") {
     record.currentConvertedFramePath = event.framePath;
@@ -116,7 +109,6 @@ export function startConversionJob(params: {
     progress: 0,
     totalPages: 0,
     completedPages: 0,
-    pages: [],
     currentPagePath: null,
     currentConvertedFrameLabel: null,
     convertedFrameVersion: 0,

@@ -50,11 +50,6 @@ export type ConversionSettings = {
 
 export type JobStatus = "queued" | "running" | "completed" | "failed";
 
-export type JobPage = {
-  label: string;
-  done: boolean;
-};
-
 export type ConversionJobSnapshot = {
   jobId: string;
   archiveId: string;
@@ -64,7 +59,6 @@ export type ConversionJobSnapshot = {
   progress: number;
   totalPages: number;
   completedPages: number;
-  pages: JobPage[];
   currentPagePath: string | null;
   currentConvertedFrameLabel: string | null;
   convertedFrameVersion: number;
