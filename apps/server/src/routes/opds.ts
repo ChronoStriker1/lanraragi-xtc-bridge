@@ -266,11 +266,22 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
     asc: null,
     desc: null,
   };
+  let cacheVersion = lanraragi.getVersion();
+
+  const ensureCachesFresh = () => {
+    const currentVersion = lanraragi.getVersion();
+    if (currentVersion === cacheVersion) return;
+    facetCache.clear();
+    titleCacheByDir.asc = null;
+    titleCacheByDir.desc = null;
+    cacheVersion = currentVersion;
+  };
 
   const createEmptyTitleBuckets = (): Record<string, ArchiveRecord[]> =>
     Object.fromEntries(LETTER_BUCKETS.map((bucket) => [bucket, []])) as Record<string, ArchiveRecord[]>;
 
   const getOrResetTitleCache = (dir: TitleBrowseDir): TitleBucketCache => {
+    ensureCachesFresh();
     const now = Date.now();
     const existing = titleCacheByDir[dir];
     if (existing && now - existing.at < TITLE_CACHE_MS) {
@@ -352,6 +363,8 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
   };
 
   const getFacetItems = async (namespace: FacetNamespace): Promise<FacetItem[]> => {
+    ensureCachesFresh();
+    const requestVersion = cacheVersion;
     const now = Date.now();
     const cached = facetCache.get(namespace);
     if (cached && now - cached.at < FACET_CACHE_MS) {
@@ -382,7 +395,9 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
 
-    facetCache.set(namespace, { at: now, items });
+    if (lanraragi.getVersion() === requestVersion) {
+      facetCache.set(namespace, { at: now, items });
+    }
     return items;
   };
 
