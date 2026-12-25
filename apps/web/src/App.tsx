@@ -196,23 +196,7 @@ function formatUnixTag(tag: string): string {
   return `${namespace}:${formatted}`;
 }
 
-const MAX_DOWNLOAD_NAME_BYTES = 220;
-const DOWNLOAD_NAME_EXT = ".xtc";
-
-function truncateUtf8(input: string, maxBytes: number): string {
-  const encoder = new TextEncoder();
-  let usedBytes = 0;
-  let output = "";
-  for (const ch of input) {
-    const byteLength = encoder.encode(ch).length;
-    if (usedBytes + byteLength > maxBytes) break;
-    output += ch;
-    usedBytes += byteLength;
-  }
-  return output;
-}
-
-export function buildDownloadName(archive: ArchiveRecord): string {
+function buildDownloadName(archive: ArchiveRecord): string {
   const title = cleanFileNamePart(archive.title || archive.filename || archive.arcid) || "archive";
   const tags = parseTags(archive.tags || "");
   const group = cleanFileNamePart(namespaceValues(tags, "group")[0] || "");
@@ -227,9 +211,8 @@ export function buildDownloadName(archive: ArchiveRecord): string {
     prefix = `(${artist}) `;
   }
 
-  const maxStemBytes = MAX_DOWNLOAD_NAME_BYTES - DOWNLOAD_NAME_EXT.length;
-  const stem = truncateUtf8(`${prefix}${title}`, maxStemBytes).trimEnd() || "archive";
-  return `${stem}${DOWNLOAD_NAME_EXT}`;
+  const stem = [...`${prefix}${title}`].slice(0, 216).join("").trimEnd();
+  return `${stem}.xtc`;
 }
 
 function namespaceValues(tags: string[], namespace: string): string[] {
@@ -292,7 +275,7 @@ function loadStoredThemeMode(): ThemeMode {
   return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
 }
 
-export function isRetryablePollError(error: unknown): boolean {
+function isRetryablePollError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message || "";
   const statusMatch = message.match(/\((\d{3})\)/);
@@ -337,7 +320,7 @@ function normalizePublicBaseUrlInput(input: string): string {
   return `${parsed.protocol}//${parsed.host}`;
 }
 
-export function buildOpdsBaseUrl(params: {
+function buildOpdsBaseUrl(params: {
   publicBaseUrl: string;
   explicitUrl?: string;
   pageOrigin: string;

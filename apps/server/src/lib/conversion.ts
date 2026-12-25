@@ -64,23 +64,7 @@ function namespaceTagValues(tags: string[], namespace: string): string[] {
     .filter((value) => value.length > 0);
 }
 
-const MAX_DOWNLOAD_NAME_BYTES = 220;
-const DOWNLOAD_NAME_EXT = ".xtc";
-
-function truncateUtf8(input: string, maxBytes: number): string {
-  const encoder = new TextEncoder();
-  let usedBytes = 0;
-  let output = "";
-  for (const ch of input) {
-    const byteLength = encoder.encode(ch).length;
-    if (usedBytes + byteLength > maxBytes) break;
-    output += ch;
-    usedBytes += byteLength;
-  }
-  return output;
-}
-
-export function buildDownloadName(params: {
+function buildDownloadName(params: {
   title: string;
   filename: string;
   arcid: string;
@@ -100,9 +84,8 @@ export function buildDownloadName(params: {
     prefix = `(${artist}) `;
   }
 
-  const maxStemBytes = MAX_DOWNLOAD_NAME_BYTES - DOWNLOAD_NAME_EXT.length;
-  const stem = truncateUtf8(`${prefix}${title}`, maxStemBytes).trimEnd() || "archive";
-  return `${stem}${DOWNLOAD_NAME_EXT}`;
+  const stem = [...`${prefix}${title}`].slice(0, 216).join("").trimEnd();
+  return `${stem}.xtc`;
 }
 
 function buildPageRangeList(count: number): string {
