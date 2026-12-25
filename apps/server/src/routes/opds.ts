@@ -50,6 +50,7 @@ type TitleBucketCache = {
   total: number;
   done: boolean;
   buckets: Record<string, ArchiveRecord[]>;
+  inFlight: Promise<void> | null;
 };
 
 function qs(input: Record<string, string | number | undefined>): string {
@@ -260,43 +261,58 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       total: Number.POSITIVE_INFINITY,
       done: false,
       buckets: createEmptyTitleBuckets(),
+      inFlight: null,
     };
     titleCacheByDir[dir] = next;
     return next;
   };
 
-  const fillOneTitleChunk = async (dir: TitleBrowseDir): Promise<void> => {
-    const cache = getOrResetTitleCache(dir);
+  const fillOneTitleChunk = async (cache: TitleBucketCache, dir: TitleBrowseDir): Promise<void> => {
     if (cache.done) return;
-
-    const result = await lanraragi.getClient().searchArchives({
-      filter: "",
-      start: cache.nextStart,
-      sortby: "title",
-      order: dir,
-    });
-    cache.total = result.recordsFiltered;
-
-    if (!result.data.length) {
-      cache.done = true;
-      cache.at = Date.now();
+    if (cache.inFlight) {
+      await cache.inFlight;
       return;
     }
 
-    for (const arc of result.data) {
-      const name = arc.title || arc.filename || "";
-      const bucket = bucketForFacetName(name);
-      if (!cache.buckets[bucket]) {
-        cache.buckets[bucket] = [];
-      }
-      cache.buckets[bucket].push(arc);
-    }
+    const load = (async () => {
+      const result = await lanraragi.getClient().searchArchives({
+        filter: "",
+        start: cache.nextStart,
+        sortby: "title",
+        order: dir,
+      });
+      cache.total = result.recordsFiltered;
 
-    cache.nextStart += result.data.length;
-    if (cache.nextStart >= cache.total) {
-      cache.done = true;
+      if (!result.data.length) {
+        cache.done = true;
+        cache.at = Date.now();
+        return;
+      }
+
+      for (const arc of result.data) {
+        const name = arc.title || arc.filename || "";
+        const bucket = bucketForFacetName(name);
+        if (!cache.buckets[bucket]) {
+          cache.buckets[bucket] = [];
+        }
+        cache.buckets[bucket].push(arc);
+      }
+
+      cache.nextStart += result.data.length;
+      if (cache.nextStart >= cache.total) {
+        cache.done = true;
+      }
+      cache.at = Date.now();
+    })();
+
+    cache.inFlight = load;
+    try {
+      await load;
+    } finally {
+      if (cache.inFlight === load) {
+        cache.inFlight = null;
+      }
     }
-    cache.at = Date.now();
   };
 
   const ensureTitleBucketItems = async (params: {
@@ -306,7 +322,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
   }): Promise<{ items: ArchiveRecord[]; done: boolean }> => {
     const cache = getOrResetTitleCache(params.dir);
     while ((cache.buckets[params.bucket]?.length ?? 0) < params.needed && !cache.done) {
-      await fillOneTitleChunk(params.dir);
+      await fillOneTitleChunk(cache, params.dir);
     }
     return {
       items: cache.buckets[params.bucket] ?? [],
