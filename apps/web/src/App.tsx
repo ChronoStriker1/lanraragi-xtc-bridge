@@ -337,6 +337,21 @@ function normalizePublicBaseUrlInput(input: string): string {
   return `${parsed.protocol}//${parsed.host}`;
 }
 
+export function buildOpdsBaseUrl(params: {
+  publicBaseUrl: string;
+  explicitUrl?: string;
+  pageOrigin: string;
+}): string {
+  if (params.publicBaseUrl.trim()) {
+    try {
+      return `${normalizePublicBaseUrlInput(params.publicBaseUrl)}/opds`;
+    } catch {
+    }
+  }
+  if (params.explicitUrl) return params.explicitUrl;
+  return `${params.pageOrigin.replace(/\/+$/g, "")}/opds`;
+}
+
 function normalizeDevicePath(input: string): string {
   const trimmed = input.trim();
   if (!trimmed || trimmed === ".") return "/";
@@ -446,18 +461,15 @@ export default function App() {
     return null;
   }, [viewMode]);
 
-  const opdsBaseUrl = useMemo(() => {
-    if (publicBaseUrl.trim()) {
-      try {
-        return `${normalizePublicBaseUrlInput(publicBaseUrl)}/opds`;
-      } catch {
-        // Ignore malformed manual base URL and fall back to computed defaults.
-      }
-    }
-    const explicit = import.meta.env.VITE_OPDS_URL as string | undefined;
-    if (explicit) return explicit;
-    return `${window.location.protocol}//${window.location.hostname}:3000/opds`;
-  }, [publicBaseUrl]);
+  const opdsBaseUrl = useMemo(
+    () =>
+      buildOpdsBaseUrl({
+        publicBaseUrl,
+        explicitUrl: import.meta.env.VITE_OPDS_URL as string | undefined,
+        pageOrigin: window.location.origin,
+      }),
+    [publicBaseUrl],
+  );
 
   const selectedCount = useMemo(() => Object.keys(selectedArchives).length, [selectedArchives]);
   const isBatchRunning = batchState !== null;
