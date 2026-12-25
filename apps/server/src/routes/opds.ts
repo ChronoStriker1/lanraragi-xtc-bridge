@@ -32,7 +32,6 @@ const titleBrowseQuerySchema = z.object({
 
 const facetNamespaceSchema = z.enum(["artist", "group"]);
 
-const FACET_CACHE_MS = 5 * 60 * 1000;
 const TITLE_CACHE_MS = 15 * 60 * 1000;
 const LETTER_BUCKETS = ["0-9", ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), "#"];
 
@@ -248,7 +247,6 @@ async function renderArchiveListFeed(params: {
 
 export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnectionManager): Hono {
   const app = new Hono();
-  const facetCache = new Map<FacetNamespace, { at: number; items: FacetItem[] }>();
   const titleCacheByDir: Record<TitleBrowseDir, TitleBucketCache | null> = {
     asc: null,
     desc: null,
@@ -258,7 +256,6 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
   const ensureCachesFresh = () => {
     const currentVersion = lanraragi.getVersion();
     if (currentVersion === cacheVersion) return;
-    facetCache.clear();
     titleCacheByDir.asc = null;
     titleCacheByDir.desc = null;
     cacheVersion = currentVersion;
@@ -347,15 +344,7 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
   };
 
   const getFacetItems = async (namespace: FacetNamespace): Promise<FacetItem[]> => {
-    ensureCachesFresh();
-    const requestVersion = cacheVersion;
-    const now = Date.now();
-    const cached = facetCache.get(namespace);
-    if (cached && now - cached.at < FACET_CACHE_MS) {
-      return cached.items;
-    }
-
-    const stats = await lanraragi.getClient().getTagStats(1);
+    const stats = await lanraragi.getTagStats();
     const merged = new Map<string, { name: string; count: number }>();
     for (const row of stats) {
       if (row.namespace.toLowerCase() !== namespace) continue;
@@ -371,18 +360,13 @@ export function createOpdsRouter(config: AppConfig, lanraragi: LanraragiConnecti
       }
     }
 
-    const items: FacetItem[] = Array.from(merged.values())
+    return Array.from(merged.values())
       .map((item) => ({
         name: item.name,
         count: item.count,
         bucket: bucketForFacetName(item.name),
       }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
-
-    if (lanraragi.getVersion() === requestVersion) {
-      facetCache.set(namespace, { at: now, items });
-    }
-    return items;
   };
 
   app.get("/", async (c) => {

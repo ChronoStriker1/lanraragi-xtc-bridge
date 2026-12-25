@@ -84,19 +84,6 @@ export function createApiRouter(
   device: DeviceConnectionManager,
 ): Hono {
   const app = new Hono();
-  const facetCache = new Map<"artist" | "group", { at: number; items: Array<{ name: string; count: number }> }>();
-  let tagCache: { at: number; items: string[] } | null = null;
-  const FACET_CACHE_MS = 5 * 60 * 1000;
-  const TAG_CACHE_MS = 5 * 60 * 1000;
-  let cacheVersion = lanraragi.getVersion();
-
-  const ensureCachesFresh = () => {
-    const currentVersion = lanraragi.getVersion();
-    if (currentVersion === cacheVersion) return;
-    facetCache.clear();
-    tagCache = null;
-    cacheVersion = currentVersion;
-  };
 
   app.get("/health", async (c) => {
     try {
@@ -144,7 +131,6 @@ export function createApiRouter(
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : "Invalid LANraragi settings." }, 400);
     }
-    ensureCachesFresh();
 
     return c.json({
       ok: true,
@@ -242,7 +228,6 @@ export function createApiRouter(
   });
 
   app.get("/archives", async (c) => {
-    ensureCachesFresh();
     const parsed = archiveQuerySchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
@@ -259,30 +244,20 @@ export function createApiRouter(
   });
 
   app.get("/facets", async (c) => {
-    ensureCachesFresh();
     const parsed = facetsQuerySchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
 
     const namespace = parsed.data.namespace;
-    const now = Date.now();
-    const cached = facetCache.get(namespace);
-
-    let items: Array<{ name: string; count: number }>;
-    if (cached && now - cached.at < FACET_CACHE_MS) {
-      items = cached.items;
-    } else {
-      const stats = await lanraragi.getClient().getTagStats(1);
-      items = stats
-        .filter((entry) => entry.namespace === namespace)
-        .map((entry) => ({
-          name: entry.text,
-          count: Number(entry.weight) || 0,
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-      facetCache.set(namespace, { at: now, items });
-    }
+    const stats = await lanraragi.getTagStats();
+    const items = stats
+      .filter((entry) => entry.namespace === namespace)
+      .map((entry) => ({
+        name: entry.text,
+        count: Number(entry.weight) || 0,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
     const q = (parsed.data.q || "").trim().toLowerCase();
     const filtered = q ? items.filter((item) => item.name.toLowerCase().includes(q)) : items;
@@ -295,24 +270,16 @@ export function createApiRouter(
   });
 
   app.get("/tags/suggest", async (c) => {
-    ensureCachesFresh();
     const parsed = tagSuggestQuerySchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json({ error: parsed.error.flatten() }, 400);
     }
 
-    const now = Date.now();
-    let items: string[];
-    if (tagCache && now - tagCache.at < TAG_CACHE_MS) {
-      items = tagCache.items;
-    } else {
-      const stats = await lanraragi.getClient().getTagStats(1);
-      items = stats
-        .map((entry) => (entry.namespace ? `${entry.namespace}:${entry.text}` : entry.text))
-        .filter((value) => value.trim().length > 0)
-        .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-      tagCache = { at: now, items };
-    }
+    const stats = await lanraragi.getTagStats();
+    const items = stats
+      .map((entry) => (entry.namespace ? `${entry.namespace}:${entry.text}` : entry.text))
+      .filter((value) => value.trim().length > 0)
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 
     const q = (parsed.data.q || "").trim().toLowerCase();
     let filtered = items;
@@ -329,7 +296,6 @@ export function createApiRouter(
   });
 
   app.get("/archives/:id/thumbnail", async (c) => {
-    ensureCachesFresh();
     const id = c.req.param("id");
     if (!id) return c.json({ error: "Missing archive id" }, 400);
 
@@ -344,7 +310,6 @@ export function createApiRouter(
   });
 
   app.get("/archives/:id/page", async (c) => {
-    ensureCachesFresh();
     const id = c.req.param("id");
     if (!id) return c.json({ error: "Missing archive id" }, 400);
     const pagePath = c.req.query("path");
@@ -361,7 +326,6 @@ export function createApiRouter(
   });
 
   app.get("/archives/:id", async (c) => {
-    ensureCachesFresh();
     const id = c.req.param("id");
     const metadata = await lanraragi.getClient().getArchiveMetadata(id);
     return c.json(metadata);
