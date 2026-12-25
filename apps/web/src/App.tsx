@@ -312,7 +312,6 @@ function matchesFacetPrefix(value: string, prefix: (typeof FACET_PREFIXES)[numbe
 export default function App() {
   const initialSortRef = useRef(loadStoredSort());
   const uploadTickerRef = useRef<Record<string, number>>({});
-  const singleUploadTickerRef = useRef<number | null>(null);
   const [settings, setSettings] = useState<ConversionSettings | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadStoredThemeMode());
   const [defaultSettings, setDefaultSettings] = useState<ConversionSettings | null>(null);
@@ -723,71 +722,25 @@ export default function App() {
         window.clearInterval(timer);
       }
       uploadTickerRef.current = {};
-      if (singleUploadTickerRef.current) {
-        window.clearInterval(singleUploadTickerRef.current);
-        singleUploadTickerRef.current = null;
-      }
     },
     [],
   );
 
-  const startBatchUploadTicker = (archiveId: string) => {
-    const existing = uploadTickerRef.current[archiveId];
-    if (existing) {
-      window.clearInterval(existing);
-    }
-    const startedAt = Date.now();
-    const timer = window.setInterval(() => {
-      setBatchUploads((previous) => {
-        const current = previous[archiveId];
-        if (!current || current.phase !== "uploading") return previous;
-        const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000);
-        const nextProgress = Math.max(current.progress, Math.min(99, 8 + Math.floor(elapsedSeconds / 3)));
-        const nextMessage = `Uploading to XTEink (${formatElapsed(elapsedSeconds)})`;
-        if (nextProgress === current.progress && nextMessage === current.message) return previous;
-        return {
-          ...previous,
-          [archiveId]: {
-            ...current,
-            progress: nextProgress,
-            message: nextMessage,
-          },
-        };
-      });
-    }, 1_000);
-    uploadTickerRef.current[archiveId] = timer;
-  };
-
-  const stopBatchUploadTicker = (archiveId: string) => {
-    const timer = uploadTickerRef.current[archiveId];
+  const stopUploadTicker = (key: string) => {
+    const timer = uploadTickerRef.current[key];
     if (!timer) return;
     window.clearInterval(timer);
-    delete uploadTickerRef.current[archiveId];
+    delete uploadTickerRef.current[key];
   };
 
-  const startSingleUploadTicker = () => {
-    if (singleUploadTickerRef.current) {
-      window.clearInterval(singleUploadTickerRef.current);
-    }
+  const startUploadTicker = (key: string, onTick: (elapsedSeconds: number, progress: number) => void) => {
+    stopUploadTicker(key);
     const startedAt = Date.now();
-    const timer = window.setInterval(() => {
-      setSingleUpload((current) => {
-        if (!current || current.phase !== "uploading") return current;
-        const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000);
-        return {
-          ...current,
-          progress: Math.max(current.progress, Math.min(99, 8 + Math.floor(elapsedSeconds / 3))),
-          message: `Uploading converted archive to XTEink (${formatElapsed(elapsedSeconds)})`,
-        };
-      });
+    uploadTickerRef.current[key] = window.setInterval(() => {
+      const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000);
+      const progress = Math.min(99, 8 + Math.floor(elapsedSeconds / 3));
+      onTick(elapsedSeconds, progress);
     }, 1_000);
-    singleUploadTickerRef.current = timer;
-  };
-
-  const stopSingleUploadTicker = () => {
-    if (!singleUploadTickerRef.current) return;
-    window.clearInterval(singleUploadTickerRef.current);
-    singleUploadTickerRef.current = null;
   };
 
   const runConversionJob = async (
@@ -944,14 +897,30 @@ export default function App() {
             progress: 8,
             message: "Uploading to XTEink (00:00)",
           });
-          startBatchUploadTicker(params.archive.arcid);
+          startUploadTicker(params.archive.arcid, (elapsedSeconds, progress) => {
+            setBatchUploads((previous) => {
+              const current = previous[params.archive.arcid];
+              if (!current || current.phase !== "uploading") return previous;
+              const nextProgress = Math.max(current.progress, progress);
+              const nextMessage = `Uploading to XTEink (${formatElapsed(elapsedSeconds)})`;
+              if (nextProgress === current.progress && nextMessage === current.message) return previous;
+              return {
+                ...previous,
+                [params.archive.arcid]: {
+                  ...current,
+                  progress: nextProgress,
+                  message: nextMessage,
+                },
+              };
+            });
+          });
           try {
             const upload = await uploadConversionJob({
               jobId: params.jobId,
               baseUrl: uploadBaseUrl,
               path: uploadPath,
             });
-            stopBatchUploadTicker(params.archive.arcid);
+            stopUploadTicker(params.archive.arcid);
             setBatchUpload(params.archive.arcid, {
               phase: "completed",
               progress: 100,
@@ -966,7 +935,7 @@ export default function App() {
             });
             updateBatch((previous) => ({ completed: previous.completed + 1 }));
           } catch (err) {
-            stopBatchUploadTicker(params.archive.arcid);
+            stopUploadTicker(params.archive.arcid);
             failures.push(`${params.archiveTitle}: ${err instanceof Error ? err.message : "Upload failed"}`);
             setBatchUpload(params.archive.arcid, {
               phase: "failed",
@@ -1087,7 +1056,7 @@ export default function App() {
     setError(null);
     setLastConversion(null);
     setSingleUpload(null);
-    stopSingleUploadTicker();
+    stopUploadTicker("__single__");
 
     try {
       const effectiveSettings = buildEffectiveSettings(settings, defaultSettings, showAdvanced);
@@ -1100,7 +1069,16 @@ export default function App() {
           progress: 8,
           message: "Uploading converted archive to XTEink (00:00)",
         });
-        startSingleUploadTicker();
+        startUploadTicker("__single__", (elapsedSeconds, progress) => {
+          setSingleUpload((current) => {
+            if (!current || current.phase !== "uploading") return current;
+            return {
+              ...current,
+              progress: Math.max(current.progress, progress),
+              message: `Uploading converted archive to XTEink (${formatElapsed(elapsedSeconds)})`,
+            };
+          });
+        });
       }
       const result = await deliverCompletedJob({
         mode,
@@ -1108,7 +1086,7 @@ export default function App() {
         downloadName: completedJob.downloadName || `${archive.arcid}.xtc`,
       });
       if (mode === "upload") {
-        stopSingleUploadTicker();
+        stopUploadTicker("__single__");
       }
       setLastConversion({
         id: archive.arcid,
@@ -1119,7 +1097,7 @@ export default function App() {
       });
       setConversionJob(null);
     } catch (err) {
-      stopSingleUploadTicker();
+      stopUploadTicker("__single__");
       if (mode === "upload") {
         setSingleUpload({
           phase: "failed",
